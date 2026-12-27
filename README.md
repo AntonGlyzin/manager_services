@@ -13,6 +13,25 @@
 
 ---
 
+## Запуск и остановка одной командой
+
+В корне проекта — `manager_services.bat`:
+
+```bat
+manager_services.bat start     :: запустить всё: llama-server (:8080), Prometheus (:9090),
+                               :: init_db и pm2-стек (5 сервисов + ai_worker + web_api)
+manager_services.bat stop      :: остановить всё (pm2-стек, llama-server, Prometheus)
+manager_services.bat restart   :: перезапустить pm2-стек
+manager_services.bat status    :: статус pm2 + хвост логов
+```
+
+Без аргумента — интерактивное меню (1–4). После `start`: дашборд
+<http://127.0.0.1:8000/>, Prometheus <http://127.0.0.1:9090>.
+(Важно для разработки: `pm2` — это `pm2.cmd`, поэтому внутри `.bat` его
+вызывают только через `call pm2 ...`.)
+
+---
+
 ## Задание 1 — супервизор и логи
 
 ### Идея структуры логов

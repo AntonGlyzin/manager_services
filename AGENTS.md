@@ -27,6 +27,7 @@
 ## Карта репозитория
 
 ```
+manager_services.bat  # start / stop / restart / status всего проекта (корень)
 ecosystem.config.js   # pm2: 5 приложений, логи, PYTHONPATH=supervisor
 services/             # 5 демо-сервисов (plain-text логи, смесь RU+EN)
   _base.py            # общий каркас (run_forever)
@@ -76,6 +77,15 @@ logs/                 # рантайм-логи pm2 (артефакт)
   правка самих сервисов. Это ключевой принцип проекта.
 
 ## Команды
+
+Всё одной командой (корневой `manager_services.bat`):
+
+```bat
+manager_services.bat start     :: LLM + Prometheus + init_db + pm2-стек
+manager_services.bat stop      :: остановить всё
+manager_services.bat restart   :: перезапустить pm2-стек
+manager_services.bat status    :: статус + хвост логов
+```
 
 Установка (один раз):
 

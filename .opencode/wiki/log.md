@@ -70,3 +70,8 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - Добавлена ссылка из index; .gitignore: рантайм-БД, журнал ИИ, .codeassistant/.
 - git: первый коммит на `main`, push в `https://github.com/AntonGlyzin/manager_services.git`.
 
+## [2026-12-27] feat | Корневой manager_services.bat (start/stop/restart/status)
+- Один bat в корне: start (llama-server → Prometheus → init_db → pm2-стек), stop, restart, status; без аргумента — меню choice.
+- Гоча: bat в чистом ASCII (cmd ломается на UTF-8 кириллице); `pm2` — это `pm2.cmd`, внутри .bat звать только `call pm2 ...`, иначе батч прерывается.
+- Проверено: stop (порты закрыты, pm2 stopped) → start (всё online, /ready db+llm) → restart.
+
