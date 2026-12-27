@@ -1,0 +1,91 @@
+[
+  {
+    "query": "many failed login warnings then invalid JWT signature errors",
+    "relevant": ["incidents.md#inc-1001-auth-brute-force"]
+  },
+  {
+    "query": "payment gateway timeout on gw-1, orders stuck in payment pending",
+    "relevant": ["incidents.md#inc-1002-payments-gateway-timeout"]
+  },
+  {
+    "query": "report worker out of memory, pm2 restart counter climbing",
+    "relevant": ["incidents.md#inc-1003-reports-worker-oom-restart"]
+  },
+  {
+    "query": "smtp connection refused and users stopped receiving email",
+    "relevant": ["incidents.md#inc-1004-notifications-smtp-outage"]
+  },
+  {
+    "query": "db timeout on db-2 during checkout, long report query saturated the primary",
+    "relevant": ["incidents.md#inc-1005-orders-database-timeout"]
+  },
+  {
+    "query": "what does invalid JWT signature mean",
+    "relevant": ["log_templates.md#auth-service-login-and-tokens"]
+  },
+  {
+    "query": "order payment pending over threshold warning meaning",
+    "relevant": ["log_templates.md#orders-service-order-lifecycle"]
+  },
+  {
+    "query": "meaning of smtp retry queue backing up",
+    "relevant": ["log_templates.md#notifications-service-email-and-push"]
+  },
+  {
+    "query": "how to respond to a brute force attack on login",
+    "relevant": ["runbook.md#response-auth-brute-force"]
+  },
+  {
+    "query": "what to do when the payment gateway is unreachable",
+    "relevant": ["runbook.md#response-payment-gateway-timeout"]
+  },
+  {
+    "query": "steps to handle a worker that keeps restarting from OOM",
+    "relevant": ["runbook.md#response-worker-oom-restart"]
+  },
+  {
+    "query": "which severity is a full outage",
+    "relevant": ["runbook.md#severity-levels"]
+  },
+  {
+    "query": "who to page first when the primary on-call does not respond",
+    "relevant": ["runbook.md#escalation-policy"]
+  },
+  {
+    "query": "when was auth service last deployed and what changed",
+    "relevant": ["deploys.md#auth-service-2-4-0"]
+  },
+  {
+    "query": "which release fixed the reports out of memory crash",
+    "relevant": ["deploys.md#reports-service-3-1-0"]
+  },
+
+  {
+    "query": "неудачная попытка входа для пользователя, затем неверная подпись JWT",
+    "relevant": ["log_templates.md#auth-service-login-and-tokens"]
+  },
+  {
+    "query": "пользователь вошёл в систему, что означает эта запись",
+    "relevant": ["log_templates.md#auth-service-login-and-tokens"]
+  },
+  {
+    "query": "таймаут платёжного шлюза на gw-1 для заказа 12345",
+    "relevant": ["log_templates.md#payments-service-payments-and-refunds"]
+  },
+  {
+    "query": "карта отклонена для заказа, что это значит",
+    "relevant": ["log_templates.md#payments-service-payments-and-refunds"]
+  },
+  {
+    "query": "заказ ожидает оплату дольше нормы",
+    "relevant": ["log_templates.md#orders-service-order-lifecycle"]
+  },
+  {
+    "query": "повторная отправка письма, очередь растёт",
+    "relevant": ["log_templates.md#notifications-service-email-and-push"]
+  },
+  {
+    "query": "медленный запрос на db-1 при формировании отчёта",
+    "relevant": ["log_templates.md#reports-service-report-generation"]
+  }
+]

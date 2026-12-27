@@ -1,0 +1,28 @@
+# логи времени выполнения и дампы потоков
+logs/*.log
+logs/dumps/
+
+# python
+__pycache__/
+*.pyc
+
+# собранный RAG-индекс (пересобирается из knowledge/ командой rag_index.py)
+data/index/
+
+# рантайм-данные: БД SQLite и журнал запросов ИИ (создаются при запуске)
+data/app.db*
+data/ai_requests.jsonl
+
+# локальные конфиги ассистента
+.codeassistant/
+
+# Prometheus: бинарь (tools/) и TSDB (data/prometheus/) — скачиваются/собираются локально
+tools/
+data/prometheus/
+
+# node (pm2 глобальный, но пусть будет на всякий случай)
+node_modules/
+
+# окружение
+.env
+.venv/

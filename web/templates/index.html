@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Дашборд — manager_services{% endblock %}
+{% block content %}
+<h1>Дашборд</h1>
+
+<div class="cards">
+  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">Сервисов</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.get('pending', 0) + stats.incidents_by_status.get('analyzing', 0) }}</div><div class="lbl">В очереди / в работе</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.get('done', 0) }}</div><div class="lbl">Инцидентов done</div></div>
+  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">Токенов LLM</div></div>
+</div>
+
+<h2>Инциденты</h2>
+
+<div class="toolbar">
+  <span class="muted">Создать тестовый инцидент:</span>
+  <select id="preset">
+    {% for key, pair in presets.items() %}
+    <option value="{{ pair[0] }}||{{ pair[1] }}">{{ key }} — {{ pair[0] }}</option>
+    {% endfor %}
+  </select>
+  <button type="button" onclick="createIncident()">Создать (в очередь)</button>
+  <button type="button" onclick="location.reload()" style="background:#334155;border-color:#334155;color:#e2e8f0">Обновить</button>
+  <span class="muted">автообновление каждые 15 с</span>
+</div>
+
+<table>
+  <thead>
+    <tr><th>#</th><th>Сервис</th><th>Сводка</th><th>Статус</th><th>ИИ</th><th>Создан</th></tr>
+  </thead>
+  <tbody>
+  {% for inc in incidents %}
+    <tr>
+      <td><a href="/incidents/{{ inc.id }}">#{{ inc.id }}</a></td>
+      <td>{{ inc.service.name if inc.service else '—' }}</td>
+      <td>{{ inc.summary }}</td>
+      <td><span class="badge b-{{ inc.status }}">{{ inc.status }}</span></td>
+      <td>
+        {% for a in inc.analyses %}
+          <span class="badge b-{{ a.ai_status }}">{{ a.ai_status }}</span>
+        {% else %}
+          <span class="muted">—</span>
+        {% endfor %}
+      </td>
+      <td class="muted">{{ inc.created_at | dt }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">Инцидентов пока нет — создайте тестовый.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Сервисы</h2>
+<table>
+  <thead><tr><th>#</th><th>Имя</th><th>Статус</th><th>Последний перезапуск</th></tr></thead>
+  <tbody>
+  {% for s in services %}
+    <tr>
+      <td>{{ s.id }}</td>
+      <td>{{ s.name }}</td>
+      <td><span class="badge b-done">{{ s.status }}</span></td>
+      <td class="muted">{{ s.last_restart_at | dt }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<script>
+async function createIncident() {
+  const raw = document.getElementById('preset').value;
+  const i = raw.indexOf('||');
+  const body = { service_name: raw.slice(0, i), summary: raw.slice(i + 2) };
+  const resp = await fetch('/api/incidents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!resp.ok) { alert('Ошибка создания: ' + resp.status); return; }
+  location.reload();
+}
+setTimeout(function () { location.reload(); }, 15000);
+</script>
+{% endblock %}

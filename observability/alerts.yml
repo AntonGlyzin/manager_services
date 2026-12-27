@@ -1,0 +1,29 @@
+# Правила алертов (PromQL). Prometheus считает их и отдаёт состояние в /api/v1/rules.
+groups:
+  - name: manager_services
+    rules:
+      - alert: ManagerApiDown
+        expr: up{job="manager_services"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "FastAPI manager_services недоступен"
+          description: "Prometheus не может скрейпить /metrics на 127.0.0.1:8000 более 30 с."
+
+      - alert: LlmDown
+        expr: manager_llm_up == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Локальная LLM (llama-server) недоступна"
+          description: "manager_llm_up == 0: AI Worker будет ставить инцидентам ai_status=failed."
+
+      - alert: HttpErrors
+        expr: increase(manager_http_errors_total[1m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Появились 5xx-ошибки FastAPI"
+          description: "За последнюю минуту вырос manager_http_errors_total."

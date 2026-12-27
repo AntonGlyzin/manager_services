@@ -1,0 +1,28 @@
+# Зависимости проекта «менеджер сервисов».
+
+# --- Неделя 1 ---
+# Уровень супервизора использует только стандартную библиотеку Python,
+# поэтому Python-зависимостей там нет. pm2 ставится глобально (scripts/install_pm2.ps1),
+# а не через этот файл.
+
+# --- Неделя 2: RAG-конвейер ---
+sentence-transformers   # локальные эмбеддинги (e5) и cross-encoder для реранкинга
+faiss-cpu               # векторный индекс (есть numpy-fallback в rag/vector_store.py)
+rank-bm25               # BM25 для точных совпадений (коды ошибок, ID, стектрейсы)
+numpy                   # матрицы векторов
+
+# --- Неделя 3: AI Worker + агентный цикл ---
+openai                  # клиент OpenAI-совместимого API llama-server (/v1)
+sqlalchemy              # ORM 2.0 для слоя данных (SQLite)
+aiosqlite               # асинхронный драйвер SQLite для SQLAlchemy async
+
+# --- Неделя 4: FastAPI-дашборд + SQLAdmin + наблюдаемость ---
+fastapi                 # REST API + Jinja2-дашборд
+uvicorn                 # ASGI-сервер для FastAPI
+jinja2                  # HTML-шаблоны дашборда
+sqladmin                # админка поверх SQLAlchemy-моделей
+alembic                 # миграции схемы БД
+
+# --- Наблюдаемость: Sentry + Prometheus ---
+sentry-sdk              # Sentry: ошибки, стек, release (включается через SENTRY_DSN; FastAPI-интеграция встроена)
+# Prometheus — внешний бинарь (Неделя 4): scripts/start_prometheus.ps1, конфиг observability/prometheus.yml

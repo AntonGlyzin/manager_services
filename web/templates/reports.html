@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Отчёты — manager_services{% endblock %}
+{% block content %}
+<h1>Отчёты по сервисам <span class="muted" style="font-size:13px">(агрегаты по БД, без ИИ)</span></h1>
+
+<div class="cards">
+  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">Сервисов</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.values() | sum }}</div><div class="lbl">Инцидентов всего</div></div>
+  <div class="card"><div class="num">{{ stats.restarts_total }}</div><div class="lbl">Перезапусков</div></div>
+  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">Токенов LLM</div></div>
+</div>
+
+<table>
+  <thead>
+    <tr><th>Сервис</th><th>Статус</th><th>Инцидентов</th><th>done</th><th>failed</th><th>в работе</th><th>Рестартов</th><th>Токенов</th></tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.service }}</td>
+      <td>{{ r.status }}</td>
+      <td>{{ r.incidents_total }}</td>
+      <td>{{ r.incidents_done }}</td>
+      <td>{{ r.incidents_failed }}</td>
+      <td>{{ r.incidents_open }}</td>
+      <td>{{ r.restarts }}</td>
+      <td>{{ r.tokens_used }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<p><a href="/">← Назад к дашборду</a></p>
+{% endblock %}
