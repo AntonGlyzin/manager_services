@@ -127,14 +127,15 @@ web/                  # FastAPI-слой, презентационный сло�
   admin_templates/    # override base/layout SQLAdmin (тёмная тема, ссылка «← К сервисам»)
 alembic/              # миграции схемы БД (0001_initial … 0006_service_heartbeat)
 observability/        # Sentry (__init__.py + config.py: SentryConfig.from_env) + Prometheus
-tools/prometheus/     # бинарь Prometheus v3.17.0 (в .gitignore)
+tools/                # сторонние бинарники llama.cpp/ и prometheus/ (в .gitignore; релиз tools-v1 + install_tools)
 knowledge/            # корпус знаний; knowledge/<service>/ — <service>_logs.md + manual.md + incidents.md
+knowledge/sAuth/      # производственные данные sAuth (в .gitignore, в git не пушить)
 data/
   golden_set.json     # экзамен: запрос → релевантные чанки
   index/              # собранный индекс (chunks.jsonl + vectors.npy) — артефакт
   app.db              # SQLite (артефакт)
   ai_requests.jsonl   # журнал запросов ИИ (артефакт)
-scripts/              # setup_env, install_tools, make_icons, build_exe, build_client, push_docs (python + bat/ps1/sh)
+scripts/              # setup_env, install_tools, publish_tools, make_icons, build_exe, build_client, push_docs (python + bat/ps1/sh)
 logs/                 # рантайм-логи процессов (артефакт)
 .env                  # настройки и секреты (редактируется из /settings; в .gitignore)
 docs/                 # документация: архитектура, быстрый старт, веб-консоль, сервисы/режимы, RAG, AI, плагины, API

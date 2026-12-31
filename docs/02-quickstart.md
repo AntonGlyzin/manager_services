@@ -21,6 +21,8 @@ python scripts\setup_env.py --dev --with-node
 
 Скрипт использует `uv`, если он есть, иначе `python -m venv` + `pip`; Node.js
 ставится портативно в `tools/node` (если `node` нет в PATH), pm2 — опционален.
+Сторонние бинарники (`tools/llama.cpp`, `tools/prometheus`) не хранятся в git:
+их ставит `scripts\install_tools.bat` из GitHub Release `tools-v1`.
 Без скрипта вручную:
 
 ```powershell

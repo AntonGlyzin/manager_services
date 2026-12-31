@@ -74,7 +74,7 @@ FastAPI. Код наблюдаемых сервисов не изменяетс�
 | Наблюдение за сервисами | `logscan/`, `supervisor/sitecustomize.py`, `client/` (`manager_client`) | AST-шаблоны логов (`python_logging`/`sitecustomize`/`custom`), JSONL-обёртка stdout/stderr без правки кода, push-клиент `manager-client` (wheel, без спама ошибками: backoff + троттлинг) |
 | Расширения | `plugins/`, `ai/tools/`, `tools/`, `ai_tools/`, `plugins/` рядом с exe/cwd | автоподключение плагинов и инструментов; встроенные плагины RAG/логов/LLM |
 | Наблюдаемость | `observability/`, `web/metrics.py` | Sentry только при `SENTRY_DSN`; собственные HTTP/бизнес-метрики в формате Prometheus; `/health /ready /stats /metrics` |
-| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, MkDocs-сайт и деплой |
+| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py`, `scripts/publish_tools.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, бинарники tools в релизе `tools-v1`, MkDocs-сайт и деплой |
 
 ## 4. Потоки данных
 

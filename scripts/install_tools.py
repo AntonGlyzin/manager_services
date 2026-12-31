@@ -21,8 +21,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Архивы сторонних бинарников лежат в отдельном релизе tools-v1, а не в
+# очередном релизе приложения (их публикует scripts/publish_tools.py).
+RELEASE_TAG = "tools-v1"
 RELEASE_BASE = (
-    "https://github.com/AntonGlyzin/manager_services/releases/latest/download"
+    f"https://github.com/AntonGlyzin/manager_services/releases/download/{RELEASE_TAG}"
 )
 
 
@@ -39,17 +42,36 @@ def _download(url: str, dest: Path) -> None:
         shutil.copy2(src, dest)
 
 
-def _extract(archive: Path, dest: Path) -> None:
+def _extract(archive: Path, dest: Path, expected_root: str = "") -> None:
+    """Распаковать архив в dest, разворачивая единственную верхнюю папку.
+
+    Архивы ``llama.cpp.zip``/``prometheus.zip`` содержат верхний каталог
+    ``llama.cpp/``/``prometheus/``; при распаковке в ``tools/<name>`` его нужно
+    убрать, иначе бинарники окажутся на уровень глубже.
+    """
     dest.mkdir(parents=True, exist_ok=True)
     name = archive.name.lower()
-    if name.endswith(".zip"):
-        with zipfile.ZipFile(archive) as zf:
-            zf.extractall(dest)
-    elif name.endswith((".tar.gz", ".tgz", ".tar")):
-        with tarfile.open(archive) as tf:
-            tf.extractall(dest)
-    else:
-        raise ValueError(f"неизвестный формат архива: {archive.name}")
+    with tempfile.TemporaryDirectory(prefix="extract_tools_") as tmp:
+        tmp_dir = Path(tmp)
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(tmp_dir)
+        elif name.endswith((".tar.gz", ".tgz", ".tar")):
+            with tarfile.open(archive) as tf:
+                tf.extractall(tmp_dir)
+        else:
+            raise ValueError(f"неизвестный формат архива: {archive.name}")
+        entries = list(tmp_dir.iterdir())
+        source = tmp_dir
+        if len(entries) == 1 and entries[0].is_dir():
+            if not expected_root or entries[0].name.lower() == expected_root.lower():
+                source = entries[0]
+        for item in source.iterdir():
+            target = dest / item.name
+            if item.is_dir():
+                shutil.copytree(item, target, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, target)
 
 
 def _already_installed(dest: Path, marker: str) -> bool:
@@ -96,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             archive = Path(tmp) / archive_name
             try:
                 _download(url, archive)
-                _extract(archive, target_dir)
+                _extract(archive, target_dir, subdir)
             except Exception as exc:  # noqa: BLE001
                 print(f"{key}: не удалось установить: {exc}")
                 continue

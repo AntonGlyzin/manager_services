@@ -221,3 +221,9 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - CI (`build-exe.yml`): версия клиента синхронизируется с релизом (`vX.Y.Z` / `0.5.<run_number>`), wheel публикуется артефактом `manager-client` и прикладывается к GitHub Release рядом с zip; `ci.yml` собирает wheel и делает smoke-тест в чистом venv.
 - sAuth переведён на wheel: пакет установлен в общий `server-venv-x64`, локальный `C:\git\server\sAuth\manager_client.py` удалён.
 - Тесты: `pytest -q` → 87 passed; wheel установлен и импортирован на Python 3.9.
+
+
+## [2026-12-31] chore | tools/ в отдельном релизе tools-v1
+- scripts/publish_tools.py/.bat: упаковка 	ools/llama.cpp и 	ools/prometheus в zip и загрузка в GitHub Release 	ools-v1 (токен из env или git credential); llama.cpp.zip (28.8 МБ) и prometheus.zip (110.5 МБ) опубликованы.
+- scripts/install_tools.py: RELEASE_BASE переведён на тег 	ools-v1; _extract разворачивает единственную верхнюю папку архива (llama.cpp/, prometheus/), чтобы бинарники ложились в 	ools/<name>/.
+- 	ools/ остаётся в .gitignore; knowledge/sAuth/ исключена из git как производственные данные.

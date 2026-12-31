@@ -346,8 +346,11 @@ Tabler (`data-bs-theme="dark"`), а `layout.html` переопределяет �
 - Prometheus-метрики доступны на `/metrics`; конфиг для скрейпа —
   `observability/prometheus.yml`, правила алертов — `observability/alerts.yml`.
   Бинарь Prometheus ставится в `tools/prometheus/` скриптом
-  `scripts/install_tools.py`; запускать его можно вручную с этим конфигом
-  (порт 9090, TSDB — `data/prometheus/`).
+  `scripts/install_tools.py` (или `scripts\install_tools.bat`): он скачивает
+  `llama.cpp.zip`/`prometheus.zip` из отдельного GitHub Release `tools-v1`
+  (бинарники не входят в git); запускать его можно вручную с этим конфигом
+  (порт 9090, TSDB — `data/prometheus/`). Обновить архивы в `tools-v1`:
+  `scripts\publish_tools.bat --package`.
 
 ## Тесты
 
