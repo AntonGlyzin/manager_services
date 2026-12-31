@@ -17,7 +17,8 @@ data/ai_requests.jsonl
 .codeassistant/
 
 # Prometheus: бинарь (tools/) и TSDB (data/prometheus/) — скачиваются/собираются локально
-tools/
+# ВАЖНО: только корневой /tools/, иначе игнорируется и исходный пакет ai/tools/
+/tools/
 data/prometheus/
 
 # node (pm2 глобальный, но пусть будет на всякий случай)
