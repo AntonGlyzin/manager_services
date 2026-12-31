@@ -114,6 +114,8 @@ RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого и
 | `AUTO_INCIDENT_COOLDOWN` | `300` | Антидубль авто-инцидентов по одному сервису, с |
 | `LOG_INCIDENT_ENABLED` | `1` | Авто-инцидент по ERROR/CRITICAL в `logs/<service>.err.log` |
 | `LOG_INCIDENT_WINDOW_SECONDS` | `60` | Окно объединения ошибок из лога в один инцидент, с |
+| `MANAGER_LOG_MAX_BYTES` | `10485760` | Ротация `logs/manager.log`: размер файла в байтах (`0` — без ротации) |
+| `MANAGER_LOG_BACKUP_COUNT` | `5` | Ротация `logs/manager.log`: число архивных файлов `.1…N` |
 | `TELEGRAM_ENABLED` | `0` | Включить Telegram-уведомления |
 | `TELEGRAM_CHAT_ID` | пусто | Чат/канал получателя |
 | `TELEGRAM_BOT_TOKEN` | пусто | Токен бота (секрет; задаётся в `/settings` или `.env`) |

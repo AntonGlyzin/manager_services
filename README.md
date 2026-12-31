@@ -149,7 +149,7 @@ supervisor/             # sitecustomize.py — JSONL-логи для managed-п�
 services/               # 5 демо-сервисов (svc_auth … svc_reports)
 knowledge/              # корпус знаний RAG: общие md и каталоги <service>/
 data/                   # golden_set.json; app.db/index/ai_requests.jsonl — артефакты
-logs/                   # рантайм-логи процессов и дампы потоков
+logs/                   # рантайм-логи процессов, ротируемый manager.log и дампы потоков
 docs/                   # документация (также доступна на /documentation)
 alembic/                # миграции схемы БД
 scripts/                # setup_env, install_tools, make_icons, build_exe, push_docs

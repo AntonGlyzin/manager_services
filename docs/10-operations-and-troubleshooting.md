@@ -334,9 +334,11 @@ Tabler (`data-bs-theme="dark"`), а `layout.html` переопределяет �
 - файлы в `logs/`: `<service>.out.log`, `<service>.err.log` (JSONL для
   сервисов под `sitecustomize`), `ai_worker.*`, `llama-server.*`,
   `web_api.*` (если запущено через pm2);
+- `logs/manager.log` (+ `manager.log.1…N`) — логи FastAPI/uvicorn и
+  HTTP-запросов с ротацией (настраивается `MANAGER_LOG_MAX_BYTES` и
+  `MANAGER_LOG_BACKUP_COUNT`); дублируются в консоль `run.py`;
 - `logs/dumps/` — дампы потоков от `faulthandler` (интервал `DUMP_INTERVAL`);
-- `data/ai_requests.jsonl` — журнал обращений к LLM;
-- консоль `run.py` — логи uvicorn/HTTP-запросов.
+- `data/ai_requests.jsonl` — журнал обращений к LLM.
 
 ## Наблюдаемость (Sentry, Prometheus)
 

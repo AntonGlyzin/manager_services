@@ -136,7 +136,7 @@ managed-процесс: start/stop/restart (кнопки ▶/■/↻ на даш
 | `data/golden_set.json` | Экзамен для оценки качества RAG: `[{"query": ..., "relevant": [chunk_id, ...]}]` |
 | `data/ai_requests.jsonl` | Журнал запросов/ответов LLM (аудит, токены, ошибки) |
 | `knowledge/` | Корпус знаний RAG: общие `*.md` в корне и каталоги сервисов `<service>/` |
-| `logs/` | Логи процессов: `<service>.out.log/.err.log`, `ai_worker.*`, `llama-server.*`, дампы потоков |
+| `logs/` | Логи процессов: `<service>.out.log/.err.log`, `ai_worker.*`, `llama-server.*`, `manager.log` (ротация FastAPI/uvicorn), дампы потоков |
 | `.env` | Настройки и секреты, редактируются на `/settings`; в `.gitignore` |
 
 ## Ключевые архитектурные решения

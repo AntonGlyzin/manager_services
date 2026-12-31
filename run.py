@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -31,6 +32,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 from app_config import ensure_env_file, get_settings_store, load_env  # noqa: E402
+from app_logging import setup_manager_logging  # noqa: E402
 from app_validation import is_loopback_host  # noqa: E402
 
 ensure_env_file()
@@ -55,6 +57,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    # Логи FastAPI/uvicorn с ротацией в logs/manager.log (и дубль в консоль).
+    log_path = setup_manager_logging(args.log_level, color=args.color)
+    logging.getLogger("manager").info("Логи менеджера: %s", log_path)
+
     # Защита контура: наружу (не loopback) — только с явно заданным APP_TOKEN.
     if not is_loopback_host(args.host) and not _settings.get("APP_TOKEN", "").strip():
         print(
@@ -71,6 +77,7 @@ def main() -> int:
         port=args.port,
         log_level=args.log_level,
         use_colors=args.color,
+        log_config=None,
     )
     return 0
 

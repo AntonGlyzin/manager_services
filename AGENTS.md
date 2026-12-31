@@ -45,6 +45,7 @@ run.py                # единая точка запуска: FastAPI + авт
 app_paths.py          # APP_DIR/RESOURCE_DIR (исходники vs PyInstaller), resolve_app_path, каталоги
 client/               # пакет manager-client (wheel): manager_client.py — heartbeat/статистика + логи; pyproject.toml
 app_config.py         # совместимый фасад настроек над settings/ (.env, ensure_env_file)
+app_logging.py        # ротируемое логирование FastAPI/uvicorn в logs/manager.log (run.py и web.app)
 settings/             # единый источник истины настроек
   schema.py           # SettingSpec/группы UI, DEFAULTS, валидация значений и бюджета
   store.py            # атомарная работа с .env/окружением (SettingsStore)

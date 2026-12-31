@@ -227,3 +227,10 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - scripts/publish_tools.py/.bat: упаковка 	ools/llama.cpp и 	ools/prometheus в zip и загрузка в GitHub Release 	ools-v1 (токен из env или git credential); llama.cpp.zip (28.8 МБ) и prometheus.zip (110.5 МБ) опубликованы.
 - scripts/install_tools.py: RELEASE_BASE переведён на тег 	ools-v1; _extract разворачивает единственную верхнюю папку архива (llama.cpp/, prometheus/), чтобы бинарники ложились в 	ools/<name>/.
 - 	ools/ остаётся в .gitignore; knowledge/sAuth/ исключена из git как производственные данные.
+
+
+## [2026-12-31] feat | ротируемые логи FastAPI/uvicorn (logs/manager.log)
+- pp_logging.py: RotatingFileHandler для logs/manager.log (10 МБ × 5 архивов по умолчанию; MANAGER_LOG_MAX_BYTES/MANAGER_LOG_BACKUP_COUNT) + консоль; подключает логгеры uvicorn/uvicorn.error/uvicorn.access и root, подавляет дубли, идемпотентно.
+- 
+un.py: setup_manager_logging(args.log_level, color=args.color) до старта, uvicorn.run(..., log_config=None); web/app.py настраивает логи и при прямом запуске через uvicorn (в тестах пропуск).
+- Тесты: +	ests/test_app_logging.py (ротация, запись uvicorn/access и app-логов, идемпотентность); pytest -q → 89 passed.

@@ -317,8 +317,11 @@ RAG»); сам сбор индекс не трогает.
 Именно эти JSONL-логи читает инструмент агента `get_recent_logs`
 (`logs/<service>.out.log` и `.err.log`), а дашборд показывает в панели
 «Логи процесса». Если сервис запущен мимо веб-консоли/без `PYTHONPATH=supervisor`,
-его логи в `logs/` не попадают (runtime-логи пока не собираются отдельным
-плагином).
+его логи в `logs/` не попадают. Логи самого менеджера (FastAPI/uvicorn,
+HTTP access-запросы и сообщения приложения) пишутся с ротацией в
+`logs/manager.log` (`RotatingFileHandler`, архивы `manager.log.1…N`, размер и
+число архивов — `MANAGER_LOG_MAX_BYTES`/`MANAGER_LOG_BACKUP_COUNT`) и
+дублируются в консоль `run.py`.
 
 ## Демо-сервисы и legacy-супервизор
 

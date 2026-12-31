@@ -458,6 +458,22 @@ _SPECS: Tuple[SettingSpec, ...] = (
         group="monitoring",
         label="Окно объединения ошибок err.log, с",
     ),
+    SettingSpec(
+        key="MANAGER_LOG_MAX_BYTES",
+        type="int",
+        default="10485760",
+        group="monitoring",
+        label="Ротация logs/manager.log: размер файла, байт (0 — без ротации)",
+        allow_zero=True,
+    ),
+    SettingSpec(
+        key="MANAGER_LOG_BACKUP_COUNT",
+        type="int",
+        default="5",
+        group="monitoring",
+        label="Ротация logs/manager.log: число архивных файлов (.1…N)",
+        allow_zero=True,
+    ),
     # --- Telegram-уведомления ---
     SettingSpec(
         key="TELEGRAM_ENABLED",
