@@ -38,3 +38,6 @@ data/audit.jsonl.1
 dist/
 build/
 *.egg-info/
+
+# производственные данные сервисов (инциденты, локальные заметки)
+knowledge/sAuth/
