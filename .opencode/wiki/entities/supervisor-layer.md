@@ -8,7 +8,7 @@ lastReviewed: 2026-12-27
 # Supervisor Layer
 
 Нижний уровень проекта: запуск наблюдаемых сервисов, перезапуск, сбор логов.
-Верхний уровень (FastAPI + AI Worker + RAG) появится в следующих неделях.
+Верхний уровень — FastAPI-консоль + AI Worker + RAG — описан в [[architecture]].
 
 ## Состав
 - **pm2** — менеджер процессов (см. [[concepts/process-supervision-pm2]]).

@@ -132,6 +132,10 @@ class JobManager:
         def report(percent: float, message: str) -> None:
             self.report(job_id, percent, message)
 
+        # Фоновые задачи не должны «съедать» CPU у HTTP-цикла веб-консоли.
+        from runtime.priority import lower_current_thread_priority
+
+        restore_priority = lower_current_thread_priority()
         try:
             result = func(report)
         except Exception as exc:  # noqa: BLE001 — ошибка задачи не должна ронять сервер
@@ -144,6 +148,12 @@ class JobManager:
                     job.message = "Ошибка"
                     job.finished_at = _utcnow()
             return
+        finally:
+            if restore_priority is not None:
+                try:
+                    restore_priority()
+                except Exception:  # noqa: BLE001
+                    pass
 
         with self._lock:
             job = self._jobs.get(job_id)

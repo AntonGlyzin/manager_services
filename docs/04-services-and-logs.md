@@ -8,23 +8,138 @@
 | `name` | str(64) unique | Имя сервиса (вводит пользователь; не `ai_worker`/`llama_server`) |
 | `status` | str(32) | Статус из БД: `unknown`, `online`, `stopped`, `errored` |
 | `last_restart_at` | datetime? | Время последнего перезапуска |
-| `source_path` | text? | Путь к файлу или каталогу исходников **строкой** (не привязан к ФС) |
-| `logging_type` | str(32) | Тип логирования: `python_logging`, `sitecustomize`, `custom` |
-| `start_command` | text? | Команда запуска процесса (необязательно) |
-| `autostart` | bool | Запускать вместе с веб-приложением |
+| `source_path` | text? | Путь к файлу или каталогу исходников **строкой** (только для `managed`) |
+| `logging_type` | str(32) | Тип логирования: `python_logging`, `sitecustomize`, `custom` (для `managed`) |
+| `start_command` | text? | Команда запуска процесса (необязательно, только для `managed`) |
+| `autostart` | bool | Запускать вместе с веб-приложением (только для `managed`) |
+| `mode` | str(16) | Режим: `managed`, `external`, `push` (по умолчанию `managed`) |
+| `health_url` | text? | URL health-check для `external` (GET, 2xx/3xx = жив) |
+| `last_heartbeat_at` | datetime? | Время последнего heartbeat `push`-сервиса |
+| `heartbeat_payload` | text? | JSON со статистикой, присланной `push`-сервисом |
 
 Связанные таблицы: `incidents` (`incident.service_id`), `restart_history`.
 При удалении сервиса через API удаляются его инциденты, анализы ИИ и история
 перезапусков; каталог `knowledge/<service>/` сохраняется.
 
-Колонки `source_path`, `logging_type`, `start_command`, `autostart`
-добавлены миграциями `0002_service_source`, `0003_service_process`; при запуске
-`init_db()` проверяет `PRAGMA table_info(services)` и досоздаёт недостающие
-колонки в существующей SQLite-БД.
+Колонки `mode`, `health_url`, `last_heartbeat_at`, `heartbeat_payload`
+добавлены миграциями `0005_service_mode_health`, `0006_service_heartbeat`;
+`source_path`, `logging_type`, `start_command`, `autostart` — миграциями
+`0002_service_source`, `0003_service_process`. При запуске `init_db()`
+проверяет `PRAGMA table_info(services)` и досоздаёт недостающие колонки в
+существующей SQLite-БД.
 
-## Запуск и остановка процесса сервиса
+## Режимы сервисов
 
-`ProcessManager.register_service()` строит `ManagedProcess`:
+Режим выбирается при добавлении/редактировании сервиса в модальном окне
+(поле «Режим сервиса») или через API (`mode`). От режима зависит, какие поля
+показывает форма и как консоль наблюдает сервис.
+
+### `managed` — процесс запускает консоль
+
+Поля формы: **путь к исходникам**, **тип логирования**, **команда запуска**
+(необязательно), **автозапуск**.
+
+- `ProcessSupervisor` регистрирует процесс: `start_command` (если задана) или
+  `python main.py`/`app.py`/`__main__.py`/`run.py` из каталога `source_path`
+  (либо `python <file>.py` для файла).
+- В процесс через `PYTHONPATH` внедряется `supervisor/sitecustomize.py`:
+  plain-text stdout/stderr превращается в JSONL в `logs/<service>.out.log` и
+  `logs/<service>.err.log`; `SERVICE_NAME` и `PROJECT_ROOT` добавляются в env.
+- Кнопки ▶/■/↻ на дашборде запускают/останавливают/перезапускают процесс,
+  статус синхронизируется в `services.status`; при рестарте пишется
+  `restart_history`.
+- «Собрать логи» разбирает `source_path` через `logscan` и пишет
+  `knowledge/<service>/<service>_logs.md`.
+- При падении/ошибке процесса `StatusReconciler` создаёт pending-инцидент и
+  отправляет уведомление в Telegram (если включено).
+- Если процесс уже запущен через pm2, консоль не создаёт дубль и показывает
+  pm2-процесс в общей таблице.
+
+### `external` — внешний сервис по health-check
+
+Поля формы: только **Health URL** (`http://...` или `https://...`). Путь к
+исходникам, тип логирования, команда запуска и автозапуск для этого режима не
+нужны и не хранятся.
+
+- Консоль не запускает процесс и не управляет им (start/stop/restart через API
+  запрещены — 400).
+- `ServiceHealthMonitor` периодически делает `GET health_url` (таймаут
+  `SERVICE_HEALTH_TIMEOUT`, интервал `SERVICE_HEALTH_INTERVAL`).
+- После `SERVICE_HEALTH_FAILURES` неудач подряд сервис переводится в `offline`,
+  создаётся pending-инцидент (если `AUTO_INCIDENT_ENABLED=1`, с cooldown
+  `AUTO_INCIDENT_COOLDOWN`) и отправляется Telegram-уведомление. При
+  восстановлении — `online` и уведомление up.
+- В таблице процессов сервис виден со статусом из БД и URL health-check.
+
+Настройка: задать имя и `health_url` на дашборде или
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/services `
+  -H "Content-Type: application/json" `
+  -d '{"name":"sAuth","mode":"external","health_url":"http://127.0.0.1:8101/health"}'
+```
+
+### `push` — сервис сам шлёт heartbeat и логи
+
+Поля формы: только **имя сервиса** (URL, путь к исходникам и автозапуск не
+нужны; `health_url` для `push` запрещён — 400).
+
+- Сервис отправляет `POST /api/heartbeat` (тело: `service_name` + статистика:
+  `threads`, `memory_mb`, `pid`, `cpu`, произвольные поля вроде `queue`/`rps`)
+  или `POST /api/services/<name>/heartbeat`. Менеджер сохраняет
+  `last_heartbeat_at`, `heartbeat_payload` и ставит статус `online`.
+- Логи отправляются на `POST /api/services/<name>/logs` (`level`, `stream`,
+  `msg`): ERROR/CRITICAL попадают в `logs/<name>.err.log`, WARNING/INFO/DEBUG —
+  в `logs/<name>.out.log`.
+- Консоль не запускает процесс; в таблице процессов показывается виртуальная
+  строка `push` со статистикой из последнего heartbeat (CPU, память, PID,
+  потоки, время heartbeat).
+- Если heartbeat не приходил дольше `SERVICE_HEARTBEAT_TTL` (по умолчанию 60 с),
+  `ServiceHealthMonitor` переводит сервис в `offline`, создаёт pending-инцидент
+  и уведомляет Telegram.
+- Старт/стоп/рестарт для `push` через API запрещены (400).
+
+Подключение в коде сервиса (только стандартная библиотека Python):
+
+```python
+import sys
+from pathlib import Path
+
+# путь к manager_client.py (можно скопировать файл в каталог сервиса)
+sys.path.insert(0, r"C:\path\to\manager_services")
+from manager_client import ManagerClient
+
+client = ManagerClient.from_env("sAuth")  # MANAGER_URL, APP_TOKEN, SERVICE_NAME
+client.start()                            # heartbeat в фоне + stderr → менеджер
+```
+
+`ManagerClient` сам шлёт heartbeat раз в `heartbeat_interval` (15 с):
+`threads`, `memory_mb`, `cpu` (% загрузки процесса с прошлого замера, 100% =
+одно ядро), `pid`. Он перехватывает `stderr` (tee в консоль), а также
+подключает уже созданные `logging.StreamHandler` (например, `ConsoleHandler`,
+созданный до `client.start()`) — уровень записи берётся из `record.levelname`.
+Если менеджер
+недоступен, клиент не бросает сервис в лавину ошибок: диагностика пишется в
+исходный stderr с троттлингом (по умолчанию не чаще раза в 60 с на текст
+ошибки), а отправка на короткое время приостанавливается (backoff до 15 с).
+Настройки подключения — переменные окружения `MANAGER_URL` (по умолчанию
+`http://127.0.0.1:8000`), `APP_TOKEN` (если включена авторизация) и
+`SERVICE_NAME`.
+
+Настройка: создать сервис с `mode=push`, затем запустить сервис с
+`manager_client` (см. `tests/fake_services/fake_push.py`):
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/services `
+  -H "Content-Type: application/json" -d '{"name":"sAuth","mode":"push"}'
+```
+
+Общие настройки мониторинга режимов (`/settings` или `.env`):
+`SERVICE_HEALTH_INTERVAL`, `SERVICE_HEALTH_TIMEOUT`, `SERVICE_HEALTH_FAILURES`,
+`SERVICE_HEARTBEAT_TTL`, `AUTO_INCIDENT_ENABLED`, `AUTO_INCIDENT_COOLDOWN`,
+`TELEGRAM_ENABLED`/`TELEGRAM_CHAT_ID`/`TELEGRAM_BOT_TOKEN`.
+
+## Запуск и остановка managed-процесса сервиса
+
+`ProcessSupervisor.register_service()` строит `ManagedProcess`:
 
 1. Если задана `start_command` — разбирает её через `shlex` (Windows-кавычки
    сохраняются), рабочая папка — каталог `source_path` (или его родитель для
@@ -49,8 +164,9 @@
    `stdin=DEVNULL`. Остановка: `terminate()`, ожидание до 5 с, затем `kill()`.
 
 Управление:
-- кнопки ▶/■/↻ на дашборде (и в таблице «Процессы», и в строке сервиса);
-- `POST /api/processes/{name}/{start|stop|restart}`;
+- кнопки ▶/■/↻ на дашборде (и в таблице «Процессы», и в строке сервиса —
+  только для `managed`);
+- `POST /api/processes/{name}/{start|stop|restart}` (для external/push → 400);
 - при рестарте через API в БД обновляется `services.status`, а при успешном
   рестарте — `last_restart_at` и запись в `restart_history`
   (`reason="web console restart"`).
@@ -191,10 +307,9 @@ RAG»); сам сбор индекс не трогает.
 - `ecosystem.config.js` — pm2-конфигурация legacy-режима: 5 сервисов
   (`PYTHONPATH=supervisor`, `SERVICE_NAME`, `PROJECT_ROOT`, `DUMP_INTERVAL`),
   `ai_worker` (`--loop`) и `web_api`. Логи — `logs/<name>.out.log`/`.err.log`.
-- `manager_services.bat` и `scripts/` — старый способ запуска через pm2
-  (start/stop/restart/status, start_llm.ps1, start_all.ps1 и т.д.).
-  Новый сценарий (`run.py`) от них не зависит; pm2-процессы при этом видны и
-  управляются из дашборда (менеджер не создаёт дубли).
+- `ecosystem.config.js` — опциональная конфигурация pm2; основной сценарий
+  (`run.py`) от неё не зависит. pm2-процессы при этом видны в дашборде
+  (менеджер не создаёт дубли).
 
 ## Подсказки для тестового инцидента
 

@@ -163,7 +163,7 @@ cooldown); агент вызывает `await llm.chat(...)`, поэтому hea
 - base URL: `https://opencode.ai/inference/openai/v1`;
 - модель: `opencode-go/deepseek-v4.1-flash` (в UI можно вести свой список
   названий моделей и выбирать/редактировать его на `/settings`);
-- ключ: `oc_sk_...` из `C:\Users\glyzinayu\.opencode-token`; при сохранении
+- ключ: `oc_sk_...` из `~/.opencode-token`; при сохранении
   ключа в `/settings` он пишется в `.env` (`LLM_EXTERNAL_API_KEY`), а при
   удалении снова используется файл токена;
 - видеокарта не нужна; проверено tool calling через `LlmClient`.
@@ -180,8 +180,9 @@ cooldown); агент вызывает `await llm.chat(...)`, поэтому hea
 
 ## Инструменты и каталог для разработчиков
 
-- Добавить инструмент: создать класс в `ai/tools.py`, добавить в `TOOL_CLASSES`.
-- Отладка без веба: `python scripts/run_worker.py --once` (legacy-обёртка,
-  читает те же `.env`/БД), `python scripts/simulate_incident.py --preset ...`
-  или `POST /api/incidents`.
+- Добавить инструмент: создать файл-класс в `ai/tools/` (наследник `AgentTool`),
+  он подхватывается реестром автоматически; внешние инструменты можно класть
+  в `ai_tools/` рядом с exe/cwd.
+- Отладка без веба: `python -m ai.worker --once` (читает те же `.env`/БД);
+  инцидент создаётся через дашборд или `POST /api/incidents`.
 - Журнал запросов LLM удобно смотреть в `data/ai_requests.jsonl`.

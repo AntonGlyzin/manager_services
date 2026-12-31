@@ -5,7 +5,7 @@ sourceRefs: [ai/worker.py, db/models.py, db/session.py, ai/llm.py, ecosystem.con
 lastReviewed: 2026-12-27
 ---
 
-# AI Worker и слой данных (Неделя 3)
+# AI Worker и слой данных
 
 **AI Worker** — отдельный процесс, который разбирает очередь инцидентов:
 забирает задачу, прогоняет агентный цикл (RAG + LLM + tool calling), пишет
@@ -59,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start_llm.ps1   # llama-server 
 powershell -ExecutionPolicy Bypass -File scripts\stop_llm.ps1
 ```
 
-Модель: `qwen2.5-3b-instruct-q4_k_m.gguf` (из папки курса `ai-engineering`).
+Модель: `qwen2.5-3b-instruct-q4_k_m.gguf` (локальный файл, путь задаётся `LLAMA_MODEL_PATH`).
 Подробнее о модели — [[concepts/local-llm-llama-server]].
 
 См. также: [[entities/rag-pipeline]], [[entities/supervisor-layer]].

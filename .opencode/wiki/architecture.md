@@ -1,213 +1,147 @@
 ---
-title: Архитектурное решение
+title: Архитектура и итоговые решения
 tags: [architecture]
-sourceRefs: [README.md, AGENTS.md, ecosystem.config.js]
-lastReviewed: 2026-12-27
+sourceRefs: [README.md, AGENTS.md, web/factory.py, application/, rag/pipeline.py, runtime/supervisor.py]
+lastReviewed: 2026-12-31
 ---
-
-> Перенесено из решение.txt (исходный файл на Рабочем столе) как каноническая
-> копия архитектурного решения в вики проекта.
 
 # Итоговые архитектурные решения
 
+Актуальное описание архитектуры на текущую версию проекта. Проект — локальная
+веб-консоль менеджера сервисов.
 
-## 1. Общая структура: два уровня, каждый со своей ответственностью
+## 1. Общая структура
 
 ```
-┌─────────────────────────────────────────────────────┐
-│  FastAPI (порт 8000) — всегда доступен              │
-│  - REST API + Jinja2/SPA дашборд                    │
-│  - SQLAdmin для админки                             │
-│  - отчёты (агрегаты по БД, без ИИ)                  │
-│  - /health, /metrics, /stats  (см. п.5)             │
-│  - при создании инцидента → кладёт задачу в очередь │
-└──────────────────────▲──────────────────────────────┘
-                       │
-┌──────────────────────┴──────────────────────────────┐
-│  AI Worker (отдельный процесс)                      │
-│  - забирает задачи из очереди                       │
-│  - RAG + LLM + tool calling                         │
-│  - пишет ai_* в БД, при ошибке — ai_status=failed   │
-└─────────────────────────────────────────────────────┘
-                       │
-┌──────────────────────┴──────────────────────────────┐
-│  Process Supervisory Layer (pm2)                    │
-│  - запуск 5 сервисов / перезапуск / сбор stdout     │
-└─────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────┐
+│ FastAPI (run.py, порт 8000) — единая точка входа и веб-консоль        │
+│ - Jinja2-дашборд /, /plugins /settings /tools /reports /documentation │
+│ - REST API /api/*, Swagger /docs                                      │
+│ - SQLAdmin /admin (своя тёмная тема)                                  │
+│ - /health /ready /stats /metrics                                      │
+│ - фоновые задачи JobManager (прогресс, lock_key, низкий приоритет)    │
+│ - фоновые мониторы: StatusReconciler, ServiceHealthMonitor,           │
+│   LogIncidentWatcher                                                  │
+│ - lifespan: init_db → sync_services → autostart (worker/LLM/сервисы)  │
+└──────────────┬────────────────────────────────────────────────────────┘
+               │
+      ┌────────┴─────────┬──────────────────────┬─────────────────────┐
+      ▼                  ▼                      ▼                     ▼
+┌──────────────┐  ┌───────────────┐   ┌──────────────────┐  ┌─────────────────┐
+│ Процессы     │  │ AI Worker     │   │ RAG-конвейер     │  │ LLM-провайдеры  │
+│ managed +    │  │ (отдельный    │   │ knowledge/ →     │  │ external:       │
+│ pm2          │  │ процесс)      │   │ chunks+embeddings│  │ OpenCode Go     │
+│ runtime/     │  │ очередь в     │   │ BM25+FAISS → RRF │  │ deepseek: API   │
+│ supervisor,  │  │ SQLite        │   │ → cross-encoder  │  │ local:          │
+│ backends,    │  │ incidents     │   │ → golden set     │  │ llama-server    │
+│ sitecustomize│  │ (lease/fence) │   │                  │  │                 │
+└──────┬───────┘  └───────┬───────┘   └──────────────────┘  └─────────────────┘
+       │                  │
+       ▼                  ▼
+  logs/<service>.*    SQLite data/app.db (WAL)
+  knowledge/<svc>/    (services, incidents, ai_analyses, restart_history)
 ```
 
-**Ключевой принцип**: не писать с нуля управление процессами, сосредоточиться на RAG + агентном цикле.
-Паттерны RAG (модуль 0), реранкинга (модуль 2) и агента (модуль 3) берём из курса — не изобретаем.
+Ключевой принцип: управление процессами и наблюдаемость — своими средствами и
+готовыми инструментами, «мозг» — RAG + агентный цикл, а интерфейс и API —
+FastAPI. Код наблюдаемых сервисов не изменяется.
 
-**Супервизор — pm2 (Windows)**: классический `supervisord` работает только на Unix (fork/сигналы),
-поэтому под Windows используем **pm2** — кроссплатформенный, управляет любыми процессами,
-автоперезапуск, сбор логов. Альтернатива без Node — собственный лёгкий менеджер на `subprocess`
-(логика захвата stdout/stderr в п.4 и так своя).
+## 2. Три режима сервисов (`services.mode`)
 
-**Пять сервисов** (заполни своими — это наблюдаемые Python-сервисы, чьи логи порождают инциденты):
-① … ② … ③ … ④ … ⑤ …. pm2 запускает их как дочерние процессы, собирает stdout/stderr,
-а `sitecustomize` подключается через `PYTHONPATH` без изменения их кода.
+| Режим | Запуск/наблюдение | Поля формы | Статистика и логи | Реакция на проблему |
+|---|---|---|---|---|
+| `managed` | `ProcessSupervisor` запускает процесс из `source_path` / `start_command`; pm2-процессы тоже видны в общей таблице | `source_path`, `logging_type`, `start_command`, `autostart` | CPU/память/pm2-статистика или статус managed; stdout/stderr → `logs/<name>.out.log`/`.err.log` (JSONL через `sitecustomize`) | `errored`/`offline` → auto-инцидент + Telegram |
+| `external` | Консоль не запускает процесс; `ServiceHealthMonitor` опрашивает `health_url` (GET, 2xx/3xx = жив) | только `health_url` | статус из health-check; URL в таблице процессов | после `SERVICE_HEALTH_FAILURES` неудач → `offline`, инцидент, Telegram |
+| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` через `manager_client.py` | только имя | heartbeat-payload (`pid`, `memory_mb`, `cpu`, `threads`, произвольные поля) парсится и показывается в таблице процессов; логи (stderr и существующие logging StreamHandler'ы) принимаются в `logs/` | нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram |
 
----
+`ServiceCatalog` валидирует режим и URL, для не-managed не регистрирует процесс
+в `ProcessSupervisor` и не хранит путь к исходникам/команду/автозапуск.
+`ProcessService` не разрешает start/stop/restart для external/push, но добавляет
+их виртуальные строки в `GET /api/processes` со статистикой.
 
-## 2. Выбор фреймворка: FastAPI-only, без Django
+## 3. Компоненты
 
-| Решение | Обоснование |
-|---|---|
-| **FastAPI-only** | Один процесс, чистая асинхронность, нет конфликтов зависимостей |
-| **Jinja2/SPA** для дашборда | Для 5 сервисов Django admin избыточен |
-| **SQLAdmin** для админки | Даёт CRUD «почти как Django» с минимальными усилиями |
-| **Django не используется** | Если нужен для портфолио — добавить позже как read-only сервис отчётности |
-| **Встроенные эндпоинты `/health`, `/metrics`, `/stats`** | Как в модуле 4 курса: наблюдаемость «из коробки», метрики — источник данных для ИИ |
-
----
-
-## 3. Надёжность ИИ: асинхронный обогатитель, не блокирующая зависимость
-
-| Решение | Обоснование |
-|---|---|
-| **ИИ — отдельный процесс (AI Worker)** | Падение LLM не ломает дашборд |
-| **Очередь задач** (Redis) | FastAPI не ждёт LLM синхронно; `asyncio.Queue` не подходит — AI Worker это отдельный процесс |
-| **Явные статусы** `pending/analyzing/done/failed` | Дашборд честно показывает состояние |
-| **ИИ только рекомендует, не исполняет** | Никаких авто-перезапусков на MVP |
-| **Fallback** | Если модель недоступна — инцидент всё равно создан правилами |
-| **Модель — внешний процесс** (llama-server) | Недоступна → ответ `503`, но инцидент уже создан (модуль 4) |
-| **Предохранитель агентного цикла** (`max_steps`) | Защита от зацикливания агента (модуль 3) |
-| **Таймауты и circuit breaker** | Защита от зависания LLM |
-| **Логирование каждого запроса ИИ** (JSONL: запрос, ответ, токены) | Видно, что и как часто спрашивают; основа датасета для fine-tuning (модули 1 и 5) |
-
----
-
-## 4. Сбор данных без изменения кода сервисов
-
-| Решение | Обоснование |
-|---|---|
-| **`PYTHONPATH` + `sitecustomize.py`** | Внедрение при запуске, код сервиса не меняется |
-| **Захват stdout/stderr через `subprocess`** | Менеджер читает вывод дочернего процесса |
-| **`faulthandler.dump_traceback_later()`** | Дамп потоков по таймеру; на Windows нет `SIGUSR1`, поэтому не сигнал, а таймер/файл |
-| **`py-spy dump`** (основной на Windows) | Богатые данные стека по PID, полностью внешний, кроссплатформенный |
-| **Объём логов не влияет на дамп потоков** | Дамп не обрабатывает логи, только снимок состояния по требованию |
-
----
-
-## 5. Наблюдаемость: три столпа + собственные метрики сервиса
-
-| Инструмент | Роль | Приоритет |
+| Слой | Где | Ответственность |
 |---|---|---|
-| **Sentry** | Структурированные ошибки, стек вызовов, привязка к релизу | ✅ Рекомендуется (минимальная интеграция) |
-| **Prometheus** | Числовые метрики, временные ряды, PromQL | ✅ Рекомендуется (данные для ИИ) |
-| **ELK / Loki** | Централизованный полнотекстовый поиск по логам | ⚠️ Опционально (Loki легче ELK) |
-| **Собственные `/metrics` сервиса** | Публикуем счётчики запросов/ошибок и латентность в **формате Prometheus** прямо из FastAPI (модуль 4). Ничего не нужно ставить, чтобы получить первые данные | ✅ Дёшево и сразу |
+| Запуск | `run.py`, `app_paths.py` | uvicorn + `web.app:app`; пути исходники/exe, рабочие каталоги рядом с exe |
+| Настройки | `settings/` (`schema.py`, `store.py`, `env.py`), фасад `app_config.py` | `.env` как источник истины, типы/валидация/группы UI, секреты не отдаются в API, атомарная запись |
+| Веб | `web/factory.py`, `web/container.py`, `web/routers/` | DI-контейнер, lifespan, middleware, страницы и REST API; тонкий `web/app.py` |
+| Прикладной слой | `application/` | `ServiceCatalog`, `IncidentService/Queue/Processor`, `ProcessService`, `SettingsService`, `PluginRunner`, `JobManager`, `StatusReconciler`, `ServiceHealthMonitor`, `LogIncidentWatcher`, `HeartbeatService`, `LogIngestService`, `TelegramNotifier` |
+| Процессы | `runtime/` | `ProcessSupervisor`, `ManagedProcess`, `ProcessState`, бэкенды managed/pm2, Windows Job Object, `read_log_tail`, `priority.py` |
+| AI Worker | `ai/worker.py`, `ai/agent.py`, `ai/tools/`, `ai/llm/` | CLI `--once/--loop`, агентный цикл `max_steps`, инструменты через репозитории, AsyncOpenAI-клиент с ретраями/breaker/journal, провайдеры external/deepseek/local |
+| RAG | `rag/` | чанкинг markdown, e5-эмбеддинги, FAISS/вектор, BM25, RRF, cross-encoder, оценка, кэш по mtime, файловый лок индекса, заметки инцидентов |
+| Данные | `db/`, `alembic/` | SQLAlchemy 2.0 async + aiosqlite, WAL, репозитории, миграции 0001–0006; очередь инцидентов — таблица `incidents` (не Redis) |
+| Наблюдение за сервисами | `logscan/`, `supervisor/sitecustomize.py`, `manager_client.py` | AST-шаблоны логов (`python_logging`/`sitecustomize`/`custom`), JSONL-обёртка stdout/stderr без правки кода, push-клиент без спама ошибками (backoff + троттлинг) |
+| Расширения | `plugins/`, `ai/tools/`, `tools/`, `ai_tools/`, `plugins/` рядом с exe/cwd | автоподключение плагинов и инструментов; встроенные плагины RAG/логов/LLM |
+| Наблюдаемость | `observability/`, `web/metrics.py` | Sentry только при `SENTRY_DSN`; собственные HTTP/бизнес-метрики в формате Prometheus; `/health /ready /stats /metrics` |
+| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/`manager_client.py`, MkDocs-сайт и деплой |
 
-**Ключевая идея**: ИИ-агент вызывает эти источники **через tool calling**, а не анализирует сырые логи.
-Это превращает анализ из «угадывания по тексту» в «принятие решений на основе данных».
-Причём часть метрик сервис отдаёт сам (`/metrics`), а не только внешний Prometheus.
+## 4. Потоки данных
 
----
+### 4.1. От сервиса к знаниям и отчёту
 
-## 6. RAG: индексировать знания, а не сырые логи
+```
+managed-сервис → sitecustomize → logs/<service>.out.log|err.log (JSONL)
+external-сервис → GET health_url → статус online/offline
+push-сервис → POST /api/heartbeat + /api/services/<name>/logs → БД + logs/
 
-| Решение | Обоснование |
-|---|---|
-| **Индексировать шаблоны логов, исторические инциденты, деплои, правила** | Сырые логи — шум, превышают контекст |
-| **Чанкинг по разделам** (размер ~400, перекрытие ~80) | Осмысленные чанки, а не обрывки (модуль 0) |
-| **Локальная модель эмбеддингов** `multilingual-e5-small` с префиксами `query:`/`passage:` | Приватность, нет внешних зависимостей, считает на CPU (модуль 0) |
-| **Гибридный поиск: BM25 + вектор** | Для логов критично: точные совпадения (коды ошибок, ID, стектрейсы) ловит BM25, смысл — вектор (модуль 0) |
-| **Реранкинг вторым этапом** (cross-encoder) | Достаём ~10 кандидатов, пересортировываем точной моделью → top-3 (модуль 2) |
-| **Оценка на golden set** (hit rate @ k) | Без метрики «стало лучше» — не аргумент; сравниваем до/после реранкинга (модуль 2) |
-| **ChromaDB / FAISS** | Для 5 сервисов достаточно, zero-config (в курсе — FAISS) |
-| **Где живёт индекс** | Индекс строит и держит AI Worker — единственный, кто делает RAG; FastAPI ищет не напрямую, а через результаты воркера |
-| **Предфильтрация** (WARN+, дедупликация, sampling) | Снижение стоимости токенов и галлюцинаций |
+source_path (managed) → «Собрать логи» → logscan (AST) →
+knowledge/<service>/<service>_logs.md + manual.md (ручной, не перезаписывается)
 
----
+knowledge/**.md → rag_index → data/index/chunks.jsonl + vectors.npy →
+rag.cache (mtime) + перезапуск AI Worker
 
-## 7. Агентный цикл: LLM решает, Python исполняет
+incident (POST /api/incidents, авто-инцидент или retry) → incidents.status=pending
+→ AI Worker claim (lease/fencing) → агентный цикл (LLM + tools) →
+   ├ get_service_status / get_recent_logs / get_restart_history
+   ├ search_similar_incidents (RAG: BM25+вектор+реранкер)
+   └ restart_service (выключен по умолчанию, allowlist)
+→ ai_analyses (root_cause, recommendation, tokens_used, steps, error)
+→ /incidents/{id}, /reports, REST API
+→ (опционально) knowledge/<service>/incidents.md + отложенная переиндексация
+```
 
-| Решение | Обоснование |
-|---|---|
-| **LLM возвращает `tool_call`, Python выполняет** | Безопасность и контроль (модуль 3) |
-| **Ручной цикл с предохранителем `max_steps`** | Видно каждый шаг, агент не зацикливается (модуль 3) |
-| **Инструменты — обычные функции с docstring** | Модель выбирает инструмент по имени и описанию (модуль 3) |
-| **Безопасное выполнение, без `eval()`** | Опасные операции — только whitelisted-логика (модуль 3, `safe_eval`) |
-| **3–5 инструментов**: `get_service_status`, `get_recent_logs`, `get_restart_history`, `search_similar_incidents`, `restart_service` | Достаточно для демонстрации |
-| **Цикл**: инцидент → LLM → tool_call → выполнение → LLM → отчёт | Полный агентный цикл |
-| **Whitelist инструментов** | `restart_service` только по запросу, с подтверждением |
+### 4.2. Фоновые задачи и отзывчивость
 
----
+- Плагины (`collect_logs`, `rag_index`, `rag_search`, `rag_eval`, `llm_check`) и
+  длительные операции идут через `JobManager` в отдельных потоках с прогрессом
+  0–100 и блокировкой по `lock_key`; дубль возвращает 409 с активной задачей.
+- Поток задачи получает пониженный приоритет (`runtime/priority.py`), а
+  `rag.evaluate` отдаёт GIL между запросами, чтобы HTTP-цикл и heartbeat-логи
+  сервисов не ловили таймауты во время оценки/индексации.
+- `Embedder` и `Reranker` сначала загружают модель из локального кэша HF
+  (`local_files_only=True`) и только при отсутствии кэша идут в сеть — иначе
+  проверка Hub/429 подвешивала оценку на 2%.
 
-## 8. Локальная LLM: llama.cpp + Vulkan (а не Ollama)
+## 5. Ключевые решения
 
-| Решение | Обоснование |
-|---|---|
-| **llama.cpp + Vulkan** (`llama-server`) | На AMD/Windows это работает там, где не работают ROCm (нет поддержки gfx803) и PyTorch (нет GPU-ускорения) — см. модуль 0 курса |
-| **OpenAI-совместимый API** на `http://127.0.0.1:8080/v1` | Код общается с моделью как с обычным HTTP-эндпоинтом; клиент — `ChatOpenAI(base_url=...)` |
-| **Qwen2.5-3B-Instruct, квант Q4_K_M** (~1.9 ГБ) | Достаточно для анализа логов и tool calling; влезает в 4 ГБ VRAM (модуль 5) |
-| **Ollama / Foundry Local** как альтернатива | Проще, если железо с поддерживаемым GPU; на нашей AMD — llama.cpp+Vulkan |
-| **Полностью локально, без API-ключей** | Приватность и отсутствие внешних зависимостей |
-| **Таймауты и circuit breaker** | Защита от зависания LLM |
+- **Один локальный процесс-консоль**: FastAPI + фоновые задачи; отдельный
+  AI Worker как процесс (`ai_worker`) — падение LLM/воркера не ломает UI.
+- **Очередь без внешнего брокера**: таблица `incidents` в SQLite с WAL,
+  атомарным claim/lease/heartbeat/fencing и retry/backoff (`LLM_MAX_ATTEMPTS`).
+- **Настройки из веба**: `.env` — единственный источник истины; сохранение
+  применяет значения, перезапускает AI Worker и при смене параметров индекса
+  запускает переиндексацию. Секреты и опасные пути защищены.
+- **RAG локальный и гибридный**: мультиязычная e5-small + BM25 + RRF +
+  cross-encoder mmarco на CPU; индекс — `chunks.jsonl` + `vectors.npy`
+  (FAISS IndexFlatIP с numpy-fallback), доступ под файловым локом. BM25 не
+  кросс-язычный, поэтому корпус и golden set содержат RU и EN.
+- **LLM подключаема**: `LLM_PROVIDER=external|deepseek|local`; внешние ключи
+  не попадают в GET API, локальный `llama-server` управляется как процесс.
+- **Безопасность**: Host/Origin проверяются всегда, `APP_TOKEN` (Bearer/Basic/
+  X-API-Token/cookie), запрет не-loopback без токена, аудит `data/audit.jsonl`,
+  валидация имён/путей, ИИ по умолчанию только рекомендует.
+- **Расширяемость**: плагины, инструменты (`AgentTool`), парсеры логов
+  (`LogSourceParser`), внешние каталоги `plugins/` и `ai_tools/` рядом с exe.
+- **Авто-инциденты**: падение managed-процесса, health-check, TTL heartbeat,
+  ERROR/CRITICAL в err.log (окно + дедупликация) → pending-инцидент и Telegram.
+- **Упаковка**: Docker и PyInstaller onefile (шаблоны/статика/supervisor внутри
+  exe, данные и `.env` рядом с exe); сборка и упаковка — `scripts/build_exe.py`,
+  документация — MkDocs + `scripts/push_docs.py`, CI собирает exe и сайт.
 
-> Важно: Ollama использует тот же llama.cpp, но на нестандартном AMD (gfx803) её GPU-бэкенды
-> недоступны. Прямой `llama-server` + Vulkan — рабочий путь; квантование Q4_K_M — как в модуле 5.
+## 6. Что смотреть дальше
 
----
-
-## 9. Слой данных: SQLite + SQLAlchemy + Alembic
-
-| Решение | Обоснование |
-|---|---|
-| **SQLite** (файл `data/app.db`) | Zero-config, полностью локально; для 5 сервисов и MVP более чем достаточно |
-| **SQLAlchemy 2.0 (async)** | Требование SQLAdmin; единая модель для API, отчётов и AI Worker |
-| **Alembic** | Миграции схемы между неделями |
-| **WAL-режим** | Чтения (дашборд) не блокируют запись (воркер) |
-
-Таблицы:
-- `services` — id, name, status, last_restart_at
-- `incidents` — id, service_id, summary, status (`pending`/`analyzing`/`done`/`failed`), created_at, resolved_at
-- `ai_analyses` — id, incident_id, ai_status, root_cause, recommendation, tokens_used, created_at
-- `restart_history` — id, service_id, incident_id, restarted_at, reason
-
-Векторный индекс (FAISS/ChromaDB) — отдельный слой, не в SQLite: его держит AI Worker
-и обновляет при появлении новых логов/инцидентов.
-
----
-
-## 10. Что демонстрирует проект (компетенции)
-
-| Компетенция | Где проявляется |
-|---|---|
-| Асинхронное программирование | FastAPI + `async def` + очередь задач |
-| RAG-проектирование | Чанки → эмбеддинги → векторный поиск → промпт |
-| Продвинутый RAG | Гибридный поиск (BM25 + вектор), реранкинг cross-encoder, оценка на golden set (модуль 2) |
-| Агентное проектирование | LLM + tool calling, LLM решает, Python исполняет (модуль 3) |
-| Безопасность агента | Без `eval()`, whitelist инструментов, предохранитель `max_steps` (модуль 3) |
-| Локальное развёртывание LLM | llama.cpp + Vulkan, квантованные модели (Q4_K_M), локальные эмбеддинги |
-| Квантование и fine-tuning | Выбор кванта под VRAM; сбор датасета из логов (модуль 5) |
-| Надёжность | ИИ — обогатитель, не блокирующая зависимость; `503` при недоступной модели; аудит |
-| Инженерная интеграция | pm2 + FastAPI + SQLAdmin + очередь + векторное хранилище |
-| Наблюдаемость | Sentry + Prometheus + собственные `/metrics` как источники данных для ИИ |
-
----
-
-## 11. Последовательность реализации (3–4 недели)
-
-| Неделя | Задача | Результат |
-|---|---|---|
-| 1 | pm2 запускает 5 сервисов + сбор логов + `sitecustomize` | Сервисы работают, логи видны |
-| 2 | RAG-конвейер: чанки → эмбеддинги → **гибридный поиск** → **реранкинг** + **оценка на golden set** | Можно искать по логам и инцидентам, есть метрика качества |
-| 3 | AI Worker + агентный цикл + 3 инструмента + локальная LLM (llama-server, Q4_K_M) | Инцидент → автоматический анализ → отчёт |
-| 4 | FastAPI дашборд + SQLAdmin + отчёты + `/health` `/metrics` + полировка | Полный сквозной сценарий |
-
-**Не делать в первую очередь**: автоматический перезапуск, сложное управление потоками, ELK,
-интеграцию Prometheus/Sentry (сначала отработать базовый цикл).
-
-**Порядок освоения — как в курсе**: сначала простой RAG (модуль 0), потом реранкинг и оценка
-(модуль 2), затем агент (модуль 3) и наблюдаемость (модуль 4); квантование/fine-tuning — в конце (модуль 5).
-
----
-
-## Одной фразой
-
-**Нижний уровень — готовые инструменты (pm2), верхний — самостоятельно написанные RAG +
-агентный цикл (по паттернам курса), FastAPI — представление и API, локальная модель — llama.cpp +
-Vulkan с квантом Q4_K_M, ИИ — асинхронный обогатитель с явными статусами, наблюдаемость — источники
-данных для tool calling (включая собственные `/metrics`), а не замена самодельного слоя.**
+- [[entities/supervisor-layer]], [[entities/rag-pipeline]], [[entities/ai-worker]],
+  [[entities/web-api]], [[entities/web-console]]
+- Пользовательская документация: `docs/01-architecture.md`,
+  `docs/04-services-and-logs.md` (режимы и настройка), `docs/10-operations-and-troubleshooting.md`.

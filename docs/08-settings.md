@@ -11,21 +11,24 @@
 - `load_env()` — читает `.env`, для каждой пары `KEY=VALUE` делает
   `os.environ.setdefault(KEY, VALUE)`. Вызывается при импорте `app_config`
   (и, соответственно, `ai/config.py`, `rag/config.py`, `run.py`).
-- `save_settings(updates)` — объединяет текущий `.env` с изменениями, обновляет
+- `store.py::SettingsStore` (и совместимый фасад `app_config.py`) —
+  `save_settings(updates)` объединяет текущий `.env` с изменениями, обновляет
   `os.environ` в текущем процессе, пишет файл атомарно (`.env.tmp` →
-  `os.replace`) с заголовком-предупреждением. Возвращает список ключей,
-  значения которых изменились.
+  `os.replace`). Возвращает список ключей, значения которых изменились.
 - Значения с пробелами/кавычками/`#`/обратными слэшами записываются в
   JSON-строке; при чтении такие строки декодируются.
-- `DEFAULTS` в `app_config.py` — значения по умолчанию и порядок ключей в файле.
+- `settings/schema.py` — единый источник `DEFAULTS`, групп UI и типов
+  (`SettingSpec`); `settings/env.py` — служебные env процесса
+  (`DB_PATH`, `APP_ENV`/`APP_TESTING`, `SENTRY_*`).
 - `get_setting(key)` — `os.environ` → `DEFAULTS`; `env_flag(key, default)` —
   булево (`1/true/yes/on`).
 
 ## Секреты
 
 - Ключ внешней LLM (`oc_sk_...`) читается так: `LLM_EXTERNAL_API_KEY` из
-  `.env`/окружения; если пусто — файл `~/.opencode-token`
-  (`C:\Users\glyzinayu\.opencode-token`).
+  `.env`/окружения; если пусто — файл `~/.opencode-token` в домашнем каталоге
+  пользователя. Ключ DeepSeek: `LLM_DEEPSEEK_API_KEY`/`DEEPSEEK_API_KEY` или
+  `~/.deepseek-token`.
 - На `/settings` поле ключа отображается как пароль; при установленном ключе
   поле пустое с подсказкой. В `GET /api/settings` сам ключ **не возвращается**
   — только `llm_api_key_set` (bool) и `llm_api_key_source`
@@ -99,11 +102,27 @@
 RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого из них через
 `/settings` индекс требует пересборки, и она запускается автоматически.
 
+## Мониторинг сервисов и авто-инциденты (режимы external/push)
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `SERVICE_HEALTH_INTERVAL` | `15` | Интервал опроса health-check и проверки heartbeat, с |
+| `SERVICE_HEALTH_TIMEOUT` | `3` | Таймаут HTTP health-check, с |
+| `SERVICE_HEALTH_FAILURES` | `3` | Сколько неудач подряд до перевода external в `offline` |
+| `SERVICE_HEARTBEAT_TTL` | `60` | Сколько секунд без heartbeat до offline для push |
+| `AUTO_INCIDENT_ENABLED` | `1` | Создавать pending-инцидент автоматически (падение/offline/heartbeat/лог) |
+| `AUTO_INCIDENT_COOLDOWN` | `300` | Антидубль авто-инцидентов по одному сервису, с |
+| `LOG_INCIDENT_ENABLED` | `1` | Авто-инцидент по ERROR/CRITICAL в `logs/<service>.err.log` |
+| `LOG_INCIDENT_WINDOW_SECONDS` | `60` | Окно объединения ошибок из лога в один инцидент, с |
+| `TELEGRAM_ENABLED` | `0` | Включить Telegram-уведомления |
+| `TELEGRAM_CHAT_ID` | пусто | Чат/канал получателя |
+| `TELEGRAM_BOT_TOKEN` | пусто | Токен бота (секрет; задаётся в `/settings` или `.env`) |
+
 ## Что происходит при сохранении из `/settings`
 
 `PUT /api/settings`:
-1. Валидирует значения: `LLM_PROVIDER` ∈ {`external`, `local`}; целочисленные
-   и дробные ключи должны быть числами (> 0, кроме `RAG_CHUNK_OVERLAP`);
+1. Валидирует значения: `LLM_PROVIDER` ∈ {`external`, `deepseek`, `local`};
+   целочисленные и дробные ключи должны быть числами (> 0, кроме `RAG_CHUNK_OVERLAP`);
    булевы (`ALLOW_RESTART`, `AUTOSTART_WORKER`, `AUTOSTART_LLM`) приводятся к
    `1`/`0`; `llm_models` очищается от пустых и дубликатов.
 2. `save_settings(updates)` — пишет `.env`, обновляет `os.environ`.
@@ -166,7 +185,7 @@ RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого и
 - `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`,
   `SENTRY_TRACES_SAMPLE_RATE` — Sentry (без DSN выключен);
 - `DB_PATH` — путь к SQLite (по умолчанию `data/app.db`);
-- `PYTHON_BIN` / `DUMP_INTERVAL` — legacy pm2/супервизор;
-- `PROMETHEUS_BIN` — legacy-скрипты Prometheus;
+- `PYTHON_BIN` / `DUMP_INTERVAL` — опциональный pm2/sitecustomize-супервизор;
+- `PROMETHEUS_BIN` — путь к бинарю Prometheus;
 - `LLM_PROVIDER` можно задать и переменной окружения — она имеет приоритет над
   `.env` (как и любые переменные, уже присутствующие в окружении при старте).

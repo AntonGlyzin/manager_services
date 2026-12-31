@@ -33,6 +33,7 @@ def test_manager_client_heartbeat_and_logs_with_fake_transport():
     assert payload["service_name"] == "svc_push"
     assert isinstance(payload["threads"], int) and payload["threads"] >= 1
     assert "memory_mb" in payload and payload["queue"] == 4
+    assert "cpu" in payload and isinstance(payload["cpu"], (int, float))
     assert headers["X-API-Token"] == "secret-token"
 
     assert client.send_log("error", "boom", stream="stderr") is True
@@ -74,6 +75,62 @@ def test_manager_client_from_env_and_stderr_redirect(monkeypatch):
     log_calls = [c for c in calls if c[0].endswith("/logs")]
     assert log_calls and log_calls[-1][1]["level"] == "ERROR"
     assert "something failed" in log_calls[-1][1]["msg"]
+
+
+def test_manager_client_forwards_existing_logging_handlers():
+    """StreamHandler, созданный до start(), тоже должен слать логи в менеджер."""
+    import logging
+
+    calls: list[tuple[str, dict, dict]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        return True, "ok"
+
+    logger = logging.getLogger("manager_client_test_logger")
+    logger.propagate = False
+    logger.setLevel(logging.DEBUG)
+    handler = logging.StreamHandler()  # запоминает текущий sys.stderr
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    logger.addHandler(handler)
+    client = ManagerClient("svc_log", transport=transport)
+    old_stderr = sys.stderr
+    try:
+        client.redirect_stderr(tee=False)
+        logger.error("database connection failed")
+        logger.warning("slow request")
+    finally:
+        client.stop(restore_stderr=True)
+        logger.removeHandler(handler)
+        handler.close()
+        sys.stderr = old_stderr
+    log_calls = [c for c in calls if c[0].endswith("/logs")]
+    assert len(log_calls) == 2
+    assert log_calls[0][1]["level"] == "ERROR"
+    assert "database connection failed" in log_calls[0][1]["msg"]
+    assert log_calls[1][1]["level"] == "WARNING"
+
+
+def test_process_memory_and_cpu_helpers():
+    from manager_client import process_cpu_times
+
+    assert process_memory_mb() > 0
+    assert process_cpu_times() >= 0.0
+
+
+def test_manager_client_backoff_on_failures():
+    """При недоступном менеджере клиент не долбит его на каждый лог."""
+    calls: list[tuple[str, dict, dict]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        return False, "URLError: down"
+
+    client = ManagerClient("svc_down", transport=transport)
+    assert client.send_heartbeat() is False
+    assert client.send_log("ERROR", "first") is False
+    assert client.send_log("ERROR", "second") is False
+    assert len(calls) == 1  # остальные попытки пропущены на время backoff
 
 
 def test_process_memory_mb():

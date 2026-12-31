@@ -27,27 +27,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller
+          pip install pyinstaller pillow
 
-      - name: Build onefile exe
-        run: pyinstaller manager_services.spec
-
-      - name: Prepare release artifact
-        shell: bash
-        run: |
-          mkdir -p artifacts/plugins artifacts/ai_tools artifacts/knowledge
-          cp dist/manager_services.exe artifacts/
-          cp -r web/static artifacts/static || true
-          cp -r tests/fake_services artifacts/fake_services || true
-          touch artifacts/plugins/.gitkeep artifacts/ai_tools/.gitkeep
-          cp -r knowledge/. artifacts/knowledge/ || true
-          cd artifacts && zip -r ../manager_services-windows.zip . && cd ..
+      - name: Build onefile exe and package
+        run: python scripts\build_exe.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: manager_services-windows
-          path: manager_services-windows.zip
+          path: dist/manager_services-windows.zip
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
@@ -57,7 +46,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="0.5.${GITHUB_RUN_NUMBER}"; fi
-          gh release create "v${VERSION}" manager_services-windows.zip \
+          gh release create "v${VERSION}" dist/manager_services-windows.zip \
             --title "v${VERSION}" \
             --notes "Automated Windows build (${GITHUB_SHA::7})" \
             --target "$GITHUB_SHA" || true

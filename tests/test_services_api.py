@@ -69,7 +69,7 @@ def test_services_incidents_processes_api_flow(client):
     push = client.post("/api/services", json={"name": push_name, "mode": "push"})
     assert push.status_code == 201, push.text
     push_id = push.json()["id"]
-    assert push.json()["mode"] == "push"
+    assert push.json()["mode"] == "push" and push.json()["source_path"] == ""
     hb = client.post(
         f"/api/services/{push_name}/heartbeat", json={"cpu": 5, "rps": 100}
     )
@@ -78,6 +78,17 @@ def test_services_incidents_processes_api_flow(client):
         "/api/heartbeat", json={"service_name": push_name, "queue": 7}
     )
     assert hb2.status_code == 200 and hb2.json()["status"] == "online"
+    # статистика из heartbeat видна в общей таблице процессов
+    hb3 = client.post(
+        f"/api/services/{push_name}/heartbeat",
+        json={"cpu": 7, "threads": 4, "memory_mb": 12.5, "pid": 4321},
+    )
+    assert hb3.status_code == 200
+    processes = client.get("/api/processes").json()["processes"]
+    push_row = next(p for p in processes if p["name"] == push_name)
+    assert push_row["mode"] == "push" and push_row["pid"] == 4321
+    assert push_row["cpu"] == 7.0 and abs(push_row["memory"] - 12.5 * 1024 * 1024) < 1
+    assert "threads: 4" in push_row["note"]
     assert client.post("/api/heartbeat", json={}).status_code == 400
     assert client.post("/api/services/ghost_heartbeat/heartbeat", json={}).status_code == 404
     log_resp = client.post(

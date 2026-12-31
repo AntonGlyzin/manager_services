@@ -1,8 +1,8 @@
-// Конфигурация процессов pm2 для проекта «менеджер сервисов».
+// Опциональная конфигурация процессов pm2 для проекта «менеджер сервисов».
 //
-// Цель Недели 1: pm2 запускает 5 наблюдаемых Python-сервисов, перезапускает их
-// при падении, собирает stdout/stderr в logs/ и внедряет supervisor/sitecustomize.py
-// через PYTHONPATH — без правки самих сервисов.
+// pm2 запускает 5 демо-сервисов, перезапускает их при падении, собирает
+// stdout/stderr в logs/ и внедряет supervisor/sitecustomize.py через PYTHONPATH
+// без правки самих сервисов. Основной способ запуска — `python run.py`.
 //
 // Запуск:  pm2 start ecosystem.config.js
 // Стоп:    pm2 stop ecosystem.config.js
@@ -50,12 +50,12 @@ const apps = SERVICE_NAMES.map((name) => {
   };
 });
 
-// Неделя 3: AI Worker — отдельный процесс, который разбирает очередь инцидентов
-// (таблица incidents в SQLite), вызывает локальную LLM (llama-server) и пишет
-// результат в ai_analyses. Запускается вместе с остальными процессами проекта.
+// AI Worker — отдельный процесс, который разбирает очередь инцидентов
+// (таблица incidents в SQLite), вызывает LLM (внешнюю/DeepSeek/локальную) и
+// пишет результат в ai_analyses.
 apps.push({
   name: 'ai_worker',
-  script: path.join(ROOT, 'scripts', 'run_worker.py'),
+  script: path.join(ROOT, 'ai', 'worker.py'),
   interpreter: PYTHON,
   cwd: ROOT,
   args: '--loop',
@@ -71,7 +71,7 @@ apps.push({
   out_file: path.join(LOGS, 'ai_worker.out.log'),
   error_file: path.join(LOGS, 'ai_worker.err.log'),
   env: {
-    PYTHONPATH: SUPERVISOR,       // <-- внедряет sitecustomize.py
+    PYTHONPATH: `${ROOT};${SUPERVISOR}`, // корень проекта + sitecustomize.py
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
@@ -82,11 +82,11 @@ apps.push({
   },
 });
 
-// Неделя 4: FastAPI-приложение — дашборд (Jinja2), REST API, SQLAdmin,
+// FastAPI-приложение — дашборд (Jinja2), REST API, SQLAdmin,
 // /health /ready /metrics /stats. Всегда доступен на 127.0.0.1:8000.
 apps.push({
   name: 'web_api',
-  script: path.join(ROOT, 'scripts', 'run_web.py'),
+  script: path.join(ROOT, 'run.py'),
   interpreter: PYTHON,
   cwd: ROOT,
   args: '--host 127.0.0.1 --port 8000',

@@ -19,7 +19,13 @@ class Reranker:
         from sentence_transformers import CrossEncoder
 
         self.config = config
-        self.model = CrossEncoder(config.rerank_model, device=config.device)
+        # Сначала локальный кэш, чтобы не ждать сетевых ретраев HF Hub.
+        try:
+            self.model = CrossEncoder(
+                config.rerank_model, device=config.device, local_files_only=True
+            )
+        except Exception:  # noqa: BLE001 — модели ещё нет в кэше, качаем
+            self.model = CrossEncoder(config.rerank_model, device=config.device)
 
     def rerank(
         self, query: str, candidates: Sequence[Tuple[int, str]]

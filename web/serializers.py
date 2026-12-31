@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional
 
@@ -23,6 +24,17 @@ def fmt_dt(value) -> str:
         return str(value)
 
 
+def heartbeat_stats(raw: Optional[str]) -> dict:
+    """Распарсить JSON-heartbeat push-сервиса (при ошибке — пустой словарь)."""
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def service_to_dict(svc: Service, knowledge: Optional[dict] = None) -> dict:
     """Представление сервиса для REST API."""
     return {
@@ -36,6 +48,7 @@ def service_to_dict(svc: Service, knowledge: Optional[dict] = None) -> dict:
         "mode": svc.mode or "managed",
         "health_url": svc.health_url or "",
         "last_heartbeat_at": iso(svc.last_heartbeat_at),
+        "heartbeat": heartbeat_stats(svc.heartbeat_payload),
         "last_restart_at": iso(svc.last_restart_at),
         **(knowledge or {}),
     }

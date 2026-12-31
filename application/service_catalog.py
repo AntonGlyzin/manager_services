@@ -100,13 +100,24 @@ class ServiceCatalog:
         self._validate_mode_health(clean_mode, clean_health)
         if await self.repo.name_taken(clean_name):
             raise ConflictError(f"сервис '{clean_name}' уже существует")
+        if clean_mode == "managed":
+            clean_source = source_path.strip()
+            clean_command = start_command.strip()
+            clean_autostart = bool(autostart)
+        else:
+            # путь к исходникам/команда/автозапуск относятся только к managed
+            clean_source = ""
+            clean_command = ""
+            clean_autostart = False
+        if clean_mode != "external":
+            clean_health = ""
         svc = Service(
             name=clean_name,
             status="unknown",
-            source_path=source_path.strip(),
+            source_path=clean_source,
             logging_type=logging_type,
-            start_command=start_command.strip(),
-            autostart=bool(autostart),
+            start_command=clean_command,
+            autostart=clean_autostart,
             mode=clean_mode,
             health_url=clean_health,
         )
@@ -148,24 +159,40 @@ class ServiceCatalog:
         new_mode = (
             mode.strip().lower() if mode is not None else old_mode
         )
-        new_health = (
-            health_url.strip() if health_url is not None else (svc.health_url or "")
-        )
+        if new_mode == "external":
+            new_health = (
+                health_url.strip() if health_url is not None else (svc.health_url or "")
+            )
+        else:
+            new_health = ""
+            # явный health_url для не-external режима — ошибка валидации
+            if health_url is not None and health_url.strip():
+                new_health = health_url.strip()
         self._validate_mode_health(new_mode, new_health)
+        if new_mode != "external":
+            new_health = ""
         if name is not None:
             new_name = name.strip()
             if new_name != svc.name:
                 if await self.repo.name_taken(new_name, exclude_id=svc.id):
                     raise ConflictError(f"сервис '{new_name}' уже существует")
                 svc.name = new_name
-        if source_path is not None:
-            svc.source_path = source_path.strip()
-        if logging_type is not None:
-            svc.logging_type = logging_type
-        if start_command is not None:
-            svc.start_command = start_command.strip()
-        if autostart is not None:
-            svc.autostart = bool(autostart)
+        if new_mode == "managed":
+            if source_path is not None:
+                svc.source_path = source_path.strip()
+            if logging_type is not None:
+                svc.logging_type = logging_type
+            if start_command is not None:
+                svc.start_command = start_command.strip()
+            if autostart is not None:
+                svc.autostart = bool(autostart)
+        else:
+            # у external/push не храним путь к исходникам, команду и автозапуск
+            svc.source_path = ""
+            svc.start_command = ""
+            svc.autostart = False
+            if logging_type is not None:
+                svc.logging_type = logging_type
         svc.mode = new_mode
         svc.health_url = new_health
         svc = await self.repo.save(svc)

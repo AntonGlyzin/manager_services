@@ -9,11 +9,13 @@
 ## Возможности
 
 - единая точка запуска `run.py` (FastAPI + AI Worker + локальная/внешняя LLM);
-- сервисы `managed` (процесс запускает консоль) и `external` (health-check по URL);
+- три режима сервисов: `managed` (процесс запускает консоль), `external`
+  (health-check по URL) и `push` (heartbeat/логи от сервиса через `manager_client.py`);
 - логи JSONL: `out.log` (INFO/WARNING/DEBUG) и `err.log` (ERROR/CRITICAL);
-- авто-инциденты при падении/недоступности и уведомления в Telegram;
+- авто-инциденты при падении/недоступности/таймауте heartbeat и уведомления в Telegram;
 - плагины и инструменты агента: один класс — один файл, встроенные и внешние
   каталоги рядом с exe;
-- локализация интерфейса RU/EN, Docker, сборка exe (PyInstaller), MkDocs-сайт.
+- локализация интерфейса RU/EN, Docker, сборка exe (PyInstaller,
+  `scripts/build_exe.py`), MkDocs-сайт (`scripts/push_docs.py`, GitHub Actions).
 
 Начните с [архитектуры](01-architecture.md) и [быстрого старта](02-quickstart.md).

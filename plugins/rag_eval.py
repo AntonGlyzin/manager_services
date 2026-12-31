@@ -50,6 +50,14 @@ class RagEvalPlugin(Plugin):
         pipeline = get_pipeline(RagConfig())
         use_rerank = bool(params.get("use_rerank", True))
 
+        # Прогреваем модели заранее: загрузка идёт с local_files_only и
+        # занимает секунды, но пользователь видит, что задача не «стоит».
+        progress(3.0, "Загружаю модель эмбеддингов…")
+        _ = pipeline.embedder
+        if use_rerank:
+            progress(4.0, "Загружаю модель реранкера…")
+            _ = pipeline.reranker
+
         without = evaluate(
             pipeline,
             golden,

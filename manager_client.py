@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import re
 import sys
@@ -56,8 +57,17 @@ def process_memory_mb() -> float:
 
             counters = _PMC()
             counters.cb = ctypes.sizeof(_PMC)
-            psapi = ctypes.windll.psapi
-            kernel32 = ctypes.windll.kernel32
+            # Без argtypes/restype 64-битный pseudo-handle и структура
+            # передаются неверно, и GetProcessMemoryInfo возвращает 0.
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_PMC),
+                wintypes.DWORD,
+            ]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
             handle = kernel32.GetCurrentProcess()
             if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
                 return round(counters.WorkingSetSize / (1024 * 1024), 2)
@@ -71,6 +81,55 @@ def process_memory_mb() -> float:
         return 0.0
 
 
+def process_cpu_times() -> float:
+    """Суммарное процессорное время процесса (user+kernel) в секундах."""
+    try:
+        if os.name == "nt":
+            from ctypes import wintypes
+
+            class _FILETIME(ctypes.Structure):
+                _fields_ = [
+                    ("dwLowDateTime", wintypes.DWORD),
+                    ("dwHighDateTime", wintypes.DWORD),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.GetProcessTimes.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+            ]
+            kernel32.GetProcessTimes.restype = wintypes.BOOL
+            creation = _FILETIME()
+            exit_time = _FILETIME()
+            kernel = _FILETIME()
+            user = _FILETIME()
+            ok = kernel32.GetProcessTimes(
+                kernel32.GetCurrentProcess(),
+                ctypes.byref(creation),
+                ctypes.byref(exit_time),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            )
+            if not ok:
+                return 0.0
+
+            def _to_seconds(ft: "_FILETIME") -> float:
+                ticks = (int(ft.dwHighDateTime) << 32) | int(ft.dwLowDateTime)
+                return ticks / 10_000_000.0  # 100-нс интервалы
+
+            return _to_seconds(kernel) + _to_seconds(user)
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        return float(usage.ru_utime + usage.ru_stime)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 class ManagerClient:
     """Клиент менеджера: heartbeat со статистикой и отправка логов."""
 
@@ -80,19 +139,34 @@ class ManagerClient:
         manager_url: str = "http://127.0.0.1:8000",
         token: str = "",
         *,
-        timeout: float = 3.0,
+        timeout: float = 5.0,
         heartbeat_interval: float = 15.0,
         transport: Optional[Transport] = None,
+        error_log_interval: float = 60.0,
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
         self.token = token.strip()
         self.timeout = timeout
         self.heartbeat_interval = max(1.0, float(heartbeat_interval))
+        self.error_log_interval = max(0.0, float(error_log_interval))
         self._transport = transport or self._http_post
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._saved_stderr = None
+        # Состояние анти-спама и короткой паузы после сетевой ошибки:
+        # если менеджер недоступен, сервис не блокируется на каждом логе и
+        # не засыпает stderr одинаковыми сообщениями.
+        self._state_lock = threading.Lock()
+        self._fail_streak = 0
+        self._backoff_until = 0.0
+        self._error_state: Dict[str, Dict[str, Any]] = {}
+        # Для CPU% храним прошлый замер (время, процессорные секунды).
+        self._cpu_wall = time.monotonic()
+        self._cpu_times = process_cpu_times()
+        # Уровень текущей записи logging (для многострочных трейсбеков).
+        self._tls = threading.local()
+        self._patched_handlers: list[tuple[logging.Handler, Any, Any]] = []
 
     @classmethod
     def from_env(
@@ -146,20 +220,81 @@ class ManagerClient:
         except Exception as exc:  # noqa: BLE001
             return False, f"{type(exc).__name__}: {exc}"
 
+    def _diag_stream(self):
+        """Поток для диагностики: исходный stderr (не наш перехватчик).
+
+        Если писать ошибку в подменённый ``sys.stderr``, её снова попытаются
+        отправить в менеджер → рекурсия и лавина одинаковых сообщений.
+        """
+        return self._saved_stderr if self._saved_stderr is not None else sys.stderr
+
+    def _log_failure(self, path: str, detail: str) -> None:
+        """Напечатать ошибку с троттлингом (не чаще ``error_log_interval``)."""
+        now = time.monotonic()
+        with self._state_lock:
+            state = self._error_state.get(path)
+            if state is None:
+                state = {"detail": detail, "at": 0.0, "suppressed": 0}
+                self._error_state[path] = state
+            if state["detail"] == detail and now - state["at"] < self.error_log_interval:
+                state["suppressed"] += 1
+                return
+            suppressed = state.get("suppressed", 0)
+            state["detail"] = detail
+            state["at"] = now
+            state["suppressed"] = 0
+        suffix = f" (повторов подавлено: {suppressed})" if suppressed else ""
+        try:
+            print(f"[manager_client] {path}: {detail}{suffix}", file=self._diag_stream())
+        except Exception:  # noqa: BLE001 — диагностика не должна ломать сервис
+            pass
+
     def _post(self, path: str, payload: Dict[str, Any]) -> bool:
-        ok, detail = self._transport(
-            self.manager_url + path, payload, self._headers()
-        )
-        if not ok:
-            print(f"[manager_client] {path}: {detail}", file=sys.stderr)
-        return bool(ok)
+        now = time.monotonic()
+        with self._state_lock:
+            if now < self._backoff_until:
+                # менеджер недавно был недоступен — не блокируем сервис
+                return False
+        try:
+            ok, detail = self._transport(
+                self.manager_url + path, payload, self._headers()
+            )
+        except Exception as exc:  # noqa: BLE001 — транспорт не должен ронять сервис
+            ok, detail = False, f"{type(exc).__name__}: {exc}"
+        if ok:
+            with self._state_lock:
+                self._fail_streak = 0
+                self._backoff_until = 0.0
+            return True
+        with self._state_lock:
+            self._fail_streak = min(self._fail_streak + 1, 6)
+            backoff = min(15.0, 2.0 ** (self._fail_streak - 1))
+            self._backoff_until = now + backoff
+        self._log_failure(path, detail)
+        return False
 
     # --- heartbeat ---
+    def _cpu_percent(self) -> float:
+        """Загрузка процесса в % (100% = одно ядро) с прошлого замера."""
+        now = time.monotonic()
+        times = process_cpu_times()
+        with self._state_lock:
+            wall_prev = self._cpu_wall
+            times_prev = self._cpu_times
+            self._cpu_wall = now
+            self._cpu_times = times
+        delta_wall = now - wall_prev
+        delta_cpu = times - times_prev
+        if delta_wall <= 0 or delta_cpu < 0:
+            return 0.0
+        return round(delta_cpu / delta_wall * 100.0, 1)
+
     def collect_stats(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "service_name": self.service_name,
             "threads": threading.active_count(),
             "memory_mb": process_memory_mb(),
+            "cpu": self._cpu_percent(),
             "pid": os.getpid(),
         }
         if extra:
@@ -167,7 +302,7 @@ class ManagerClient:
         return payload
 
     def send_heartbeat(self, extra: Optional[Dict[str, Any]] = None) -> bool:
-        """Отправить heartbeat + статистику (потоки, память, доп. поля)."""
+        """Отправить heartbeat + статистику (CPU, память, потоки, доп. поля)."""
         return self._post("/api/heartbeat", self.collect_stats(extra))
 
     def start_heartbeat(self) -> None:
@@ -180,7 +315,7 @@ class ManagerClient:
                 try:
                     self.send_heartbeat()
                 except Exception as exc:  # noqa: BLE001
-                    print(f"[manager_client] heartbeat error: {exc}", file=sys.stderr)
+                    self._log_failure("heartbeat", str(exc))
                 self._stop.wait(self.heartbeat_interval)
 
         self._thread = threading.Thread(
@@ -212,8 +347,29 @@ class ManagerClient:
             payload.update(extra)
         return self._post(path, payload)
 
+    @staticmethod
+    def _iter_stream_handlers():
+        """Все StreamHandler'ы зарегистрированных логгеров (без дублей)."""
+        loggers = [logging.getLogger()]
+        for value in list(logging.Logger.manager.loggerDict.values()):
+            if isinstance(value, logging.Logger):
+                loggers.append(value)
+        seen = set()
+        for logger in loggers:
+            for handler in list(getattr(logger, "handlers", ())):
+                if id(handler) in seen:
+                    continue
+                seen.add(id(handler))
+                if isinstance(handler, logging.StreamHandler):
+                    yield handler
+
     def redirect_stderr(self, default_level: str = "ERROR", *, tee: bool = True) -> None:
-        """Перенаправить ``sys.stderr`` сервиса в лог менеджера (и tee в консоль)."""
+        """Перенаправить ``sys.stderr`` (и logging StreamHandler'ы) в менеджер.
+
+        ``logging.StreamHandler`` запоминает ``sys.stderr`` в момент создания,
+        поэтому одного подмена ``sys.stderr`` недостаточно: обработчики,
+        созданные до ``start()``, продолжали бы писать мимо менеджера.
+        """
         if self._saved_stderr is not None:
             return
         original = sys.stderr
@@ -242,11 +398,17 @@ class ManagerClient:
                 line = line.rstrip("\r")
                 if not line:
                     return
-                match = _LEVEL_RE.search(line)
-                level = (
-                    "ERROR" if match and match.group(1).upper() == "WARN"
-                    else (match.group(1).upper() if match else default_level)
-                )
+                # Уровень из logging-записи (может быть многострочной).
+                hint = getattr(client._tls, "level", None)
+                if hint:
+                    level = str(hint).upper()
+                else:
+                    match = _LEVEL_RE.search(line)
+                    level = (
+                        "ERROR"
+                        if match and match.group(1).upper() == "WARN"
+                        else (match.group(1).upper() if match else default_level)
+                    )
                 if level == "WARN":
                     level = "WARNING"
                 try:
@@ -266,7 +428,39 @@ class ManagerClient:
             def __getattr__(self, name):
                 return getattr(original, name)
 
-        sys.stderr = _Forwarder()
+        forwarder = _Forwarder()
+        sys.stderr = forwarder
+
+        # Подключаем уже созданные logging-обработчики (ConsoleHandler и т.п.).
+        for handler in self._iter_stream_handlers():
+            if isinstance(handler, logging.FileHandler):
+                continue
+            old_stream = getattr(handler, "stream", None)
+            if old_stream not in (original, None, getattr(sys, "__stderr__", None)):
+                continue
+            original_emit = handler.emit
+
+            def make_emit(orig_emit):
+                def emit(record):
+                    previous = getattr(client._tls, "level", None)
+                    client._tls.level = getattr(record, "levelname", None)
+                    try:
+                        return orig_emit(record)
+                    finally:
+                        client._tls.level = previous
+
+                return emit
+
+            try:
+                handler.emit = make_emit(original_emit)  # type: ignore[method-assign]
+                handler.setStream(forwarder)
+            except Exception:  # noqa: BLE001
+                try:
+                    handler.emit = original_emit  # type: ignore[method-assign]
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
+            self._patched_handlers.append((handler, original_emit, old_stream))
 
     def start(self, *, forward_stderr: bool = True, tee: bool = True) -> None:
         """Запустить heartbeat в фоне и (опционально) пересылку stderr."""
@@ -280,6 +474,14 @@ class ManagerClient:
             self._thread.join(timeout=2.0)
             self._thread = None
         if restore_stderr and self._saved_stderr is not None:
+            for handler, original_emit, old_stream in self._patched_handlers:
+                try:
+                    handler.emit = original_emit  # type: ignore[method-assign]
+                    if old_stream is not None:
+                        handler.setStream(old_stream)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._patched_handlers.clear()
             sys.stderr = self._saved_stderr
             self._saved_stderr = None
 

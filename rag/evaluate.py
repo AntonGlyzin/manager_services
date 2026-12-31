@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -61,6 +62,9 @@ def evaluate(
             frac = lo + (hi - lo) * ((index + 1) / total)
             mode = "с реранкингом" if rerank else "гибрид"
             progress(frac, f"Оценка ({mode}): {index + 1}/{len(golden)}")
+        # Отдаём GIL/квант времени event loop веб-консоли: оценка не должна
+        # приводить к таймаутам heartbeat/логов других сервисов.
+        time.sleep(0.01)
 
     n = max(len(golden), 1)
     return {

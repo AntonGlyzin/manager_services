@@ -24,7 +24,15 @@ class Embedder:
         from sentence_transformers import SentenceTransformer
 
         self.config = config
-        self.model = SentenceTransformer(config.embed_model, device=config.device)
+        # Сначала пробуем локальный кэш: иначе huggingface_hub на каждый
+        # запуск ходит в сеть за метаданными и при 429/offline зависает на
+        # ретраях, хотя модель уже скачана.
+        try:
+            self.model = SentenceTransformer(
+                config.embed_model, device=config.device, local_files_only=True
+            )
+        except Exception:  # noqa: BLE001 — модели ещё нет в кэше, качаем
+            self.model = SentenceTransformer(config.embed_model, device=config.device)
         self._prefixes = "e5" in config.embed_model.lower()
 
     def _prefixed(self, texts: Sequence[str], prefix: str) -> list[str]:

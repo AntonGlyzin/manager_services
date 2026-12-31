@@ -33,35 +33,44 @@ OpenAPI: `/openapi.json`.
 Список сервисов:
 ```json
 [{
-  "id": 1, "name": "sAuth", "status": "online",
+  "id": 1, "name": "sAuth", "status": "online", "mode": "managed",
   "source_path": "C:\\services\\service-A",
   "logging_type": "python_logging", "start_command": "",
-  "autostart": false, "last_restart_at": null,
+  "autostart": false, "health_url": "", "last_heartbeat_at": null,
+  "heartbeat": {}, "last_restart_at": null,
   "knowledge_dir": "...\\knowledge\\sAuth",
   "knowledge_files": ["manual.md", "sAuth_logs.md"]
 }]
 ```
 
 ### `POST /api/services` → 201
-Тело:
+Тело для `managed`:
 ```json
 {
   "name": "sAuth",
+  "mode": "managed",
   "source_path": "C:\\services\\service-A",
   "logging_type": "python_logging",
   "start_command": "",
   "autostart": false
 }
 ```
+Для `external`: `{"name": "sAuth", "mode": "external", "health_url": "http://127.0.0.1:8101/health"}`.
+Для `push`: `{"name": "sAuth", "mode": "push"}` (health_url запрещён — 400).
+
 Проверки: имя не пустое и не зарезервировано (`ai_worker`, `llama_server`),
-имя уникально (409), `logging_type` ∈ `LOG_PARSERS` (иначе 400). После создания
-сервис регистрируется в `ProcessManager`. Ответ — объект сервиса.
+имя уникально (409), `logging_type` ∈ `LOG_PARSERS` (иначе 400), `mode` ∈
+`managed|external|push`, для `external` обязателен `health_url`. Для
+non-managed поля `source_path`, `start_command`, `autostart` не хранятся
+(очищаются); в `ProcessSupervisor` регистрируются только `managed`. Ответ —
+объект сервиса.
 
 ### `PATCH /api/services/{id}`
-Частичное обновление любого из полей `name`, `source_path`, `logging_type`,
-`start_command`, `autostart`. Переименование останавливает старый процесс и
-регистрирует новый; при изменении команды/пути процесс пересоздаётся. 404 —
-нет сервиса; 409 — имя занято; 400 — невалидные поля.
+Частичное обновление полей `name`, `source_path`, `logging_type`,
+`start_command`, `autostart`, `mode`, `health_url`. Переименование/смена
+режима останавливает старый managed-процесс и регистрирует новый (если режим
+`managed`); при изменении команды/пути процесс пересоздаётся. 404 — нет
+сервиса; 409 — имя занято; 400 — невалидные поля.
 
 ### `DELETE /api/services/{id}`
 Останавливает и убирает процесс, удаляет сервис и связанные инциденты, анализы,
@@ -71,6 +80,18 @@ OpenAPI: `/openapi.json`.
 Запускает фоновую задачу `collect_logs` с параметрами из БД. Если у сервиса
 нет `source_path` — 400. Если такая задача уже выполняется — 409
 `{"detail": {"message": ..., "job": {...}}}`. Ответ — снимок задачи.
+
+### `POST /api/services/{service_name}/heartbeat` и `POST /api/heartbeat`
+Push-режим: сервис шлёт статистику. Первый вариант — тело произвольное
+(`{"cpu": 5, "rps": 100}`); общий `/api/heartbeat` — тело с `service_name`
+(или `service`), остальные поля сохраняются в `heartbeat_payload`. Ответ:
+`{"ok": true, "service": "...", "status": "online"}`. Если сервиса нет — 404;
+без имени в `/api/heartbeat` — 400.
+
+### `POST /api/services/{service_name}/logs`
+Приём одной записи лога push-сервиса: `{"level": "ERROR", "stream": "stderr",
+"msg": "..."}`. ERROR/CRITICAL пишутся в `logs/<name>.err.log`, остальные — в
+`logs/<name>.out.log`. Ответ: `{"ok": true, "file": "..."}`.
 
 ### `GET /api/services/{id}/incident-suggestions`
 Подсказки сводок для тестового инцидента:
@@ -183,11 +204,18 @@ llm_check:    {"params": {}}
 }
 ```
 pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-процессы — из
-`ProcessManager.status()`. Если процесс есть в pm2, managed-дубль скрывается.
+`ProcessSupervisor.status()`. Если процесс есть в pm2, managed-дубль скрывается.
+Дополнительно в список попадают виртуальные строки сервисов `mode=external`
+(`source/mode: "external"`, статус health-check, `health_url`) и `mode=push`
+(`source/mode: "push"`, статистика из `heartbeat`: `cpu`, `memory` в байтах,
+`pid`, `uptime_seconds`, `note` с числом потоков и временем heartbeat,
+`heartbeat_at`, `heartbeat`). Для push/external `restarts`/CPU/память могут
+быть `null`, если сервис их не прислал.
 
 ### `POST /api/processes/{name}/{action}`
 `action` ∈ `start`, `stop`, `restart`. `name` — `ai_worker`, `llama_server`
-или имя зарегистрированного сервиса (иначе 404). Возвращает статус процесса:
+или имя зарегистрированного managed-сервиса (иначе 404). Для сервисов
+`external`/`push` действие запрещено (400). Возвращает статус процесса:
 `status`, `pid`, `ok`, `error` и т.п. Для сервисов дополнительно обновляет
 `services.status`, а при успешном `restart` — `last_restart_at` и запись в
 `restart_history` (`reason="web console restart"`).
@@ -195,7 +223,8 @@ pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-п
 ### `GET /api/logs/{name}?lines=120&stream=out`
 Текст хвоста лога (`text/plain`): `lines` 1..500, `stream` ∈ `out`|`err`.
 Для managed-процесса берётся его `out_log`/`err_log`, для pm2-процесса —
-пути из `pm2 jlist`, иначе `logs/<name>.out.log` / `.err.log`.
+пути из `pm2 jlist`, для push-сервиса логи приходят через `/logs` и лежат в
+`logs/<name>.out.log` / `.err.log`.
 
 ## Инструменты агента
 

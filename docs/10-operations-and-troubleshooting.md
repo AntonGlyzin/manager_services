@@ -22,19 +22,21 @@
 # потому что в cmd.exe они выглядят как ←[32m)
 ```
 
-### Legacy-способ (pm2)
+### Опциональный запуск через pm2
 
-`manager_services.bat start|stop|restart|status` и `scripts/`:
-- `scripts/install_pm2.ps1`, `start_all.ps1`, `stop_all.ps1`, `status.ps1`;
-- `ecosystem.config.js` — 5 демо-сервисов + `ai_worker` + `web_api`;
-- `scripts/start_llm.ps1` / `stop_llm.ps1` — локальный llama-server;
-- `scripts/start_prometheus.ps1` / `stop_prometheus.ps1`.
+В репозитории есть `ecosystem.config.js` (5 демо-сервисов + `ai_worker` +
+`web_api`) — его можно использовать, если pm2 уже установлен:
+
+```powershell
+pm2 start ecosystem.config.js
+```
 
 Если pm2-стек уже запущен, не запускайте одновременно второй `run.py` на том
 же порту — либо остановите pm2-процесс `web_api`. Если запущен только `run.py`,
 а pm2-процессов `ai_worker` нет, дублей не будет; если `ai_worker` есть в pm2,
 `run.py` не станет запускать свой managed-worker, а `restart_ai_worker()` будет
-перезапускать его через `pm2 restart ai_worker`.
+перезапускать его через `pm2 restart ai_worker`. Основной сценарий — `run.py`,
+скрипты `scripts/` для pm2-стека в репозиторий не входят.
 
 ## База данных и миграции
 
@@ -47,7 +49,10 @@ SQLite `data/app.db`, SQLAlchemy 2.0 async + aiosqlite, WAL:
 Alembic:
 - `0001_initial` — начальная схема;
 - `0002_service_source` — `services.source_path`, `services.logging_type`;
-- `0003_service_process` — `services.start_command`, `services.autostart`.
+- `0003_service_process` — `services.start_command`, `services.autostart`;
+- `0004_incident_lease` — lease/claim/retry полей очереди и `ai_analyses.steps/error`;
+- `0005_service_mode_health` — `services.mode`, `services.health_url`;
+- `0006_service_heartbeat` — `services.last_heartbeat_at`, `services.heartbeat_payload`.
 
 `init_db()` при старте `run.py` вызывает `Base.metadata.create_all` и затем
 досоздаёт недостающие колонки `services` через `ALTER TABLE` (для уже
@@ -57,9 +62,8 @@ Alembic:
 .venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-`DB_PATH` переопределяет путь к БД. При переключении на другую БД запустите
-`python scripts/init_db.py` (legacy) или просто стартуйте `run.py` — таблицы
-создадутся, а сервисы добавляются через UI.
+`DB_PATH` переопределяет путь к БД. При переключении на другую БД просто
+стартуйте `run.py` — таблицы создадутся, а сервисы добавляются через UI.
 
 ## Порты
 
@@ -71,16 +75,27 @@ Alembic:
 
 ## Процессы: как читать статусы
 
+Заголовок таблицы — «Процессы» (без привязки к pm2): статистика собирается из
+разных источников.
+
 - **pm2-процессы** (`source: "pm2"`): статус `online`/`stopped`/`errored`,
   CPU/память из `pm2 jlist`, кнопки управления из веба отсутствуют (управление
-  через pm2 или legacy bat). Клик по строке показывает логи из путей pm2.
+  через pm2). Клик по строке показывает логи из путей pm2.
 - **managed-процессы** (`source: "managed"`): `ai_worker`, `llama_server`,
-  сервисы из БД. Статусы:
+  managed-сервисы из БД. Кнопки ▶/■/↻; CPU/память для managed-процессов не
+  измеряются (`—`). Статусы:
   - `online` — процесс запущен;
   - `stopped` — не запущен (или нормально остановлен);
   - `errored` — ошибка запуска (нет пути/команды/бинаря) или процесс завершился
     с ненулевым кодом; текст ошибки показывается под именем;
   - `disabled` — `llama_server` при `LLM_PROVIDER=external`.
+- **external-сервисы** (`source/mode: "external"`): виртуальная строка со
+  статусом health-check (`online`/`offline`), URL в примечании; управление
+  процессом через консоль запрещено.
+- **push-сервисы** (`source/mode: "push"`): виртуальная строка со статусом из
+  heartbeat и статистикой из `heartbeat_payload` (CPU, память из `memory_mb`,
+  PID, потоки, время последнего heartbeat). При отсутствии heartbeat дольше
+  `SERVICE_HEARTBEAT_TTL` — `offline` + авто-инцидент.
 - `ai_worker` перезапускается автоматически после переиндексации RAG;
   `restart_ai_worker()`: managed → pm2 → запуск заново.
 
@@ -219,6 +234,56 @@ AI Worker не запущен или не может опрашивать БД:
 После правки `knowledge/` индекс нужно пересобирать вручную/кнопкой (кроме
 смены `INDEX_AFFECTING_KEYS` в `/settings` — тогда запускается автоматически).
 
+### Оценка RAG зависла на 2% / во время оценки таймаутятся heartbeat и логи
+
+- Раньше `sentence-transformers` при каждом старте проверял HuggingFace Hub за
+  метаданными: при 429/offline это давало долгие ретраи, хотя модели уже в
+  кэше. Теперь `Embedder` и `Reranker` сначала грузят модель с
+  `local_files_only=True` и только при отсутствии кэша идут в сеть. Если
+  задача всё ещё долго стоит на «Загружаю модель…» — проверьте кэш
+  `~/.cache/huggingface` и при необходимости один раз дайте доступ к Hub.
+- Тяжёлые фоновые задачи (`JobManager`) идут с пониженным приоритетом потока
+  (`runtime/priority.py`), а `rag.evaluate` отдаёт GIL между запросами, поэтому
+  HTTP-консоль и heartbeat-логи других сервисов не должны ловить таймауты.
+- `manager_client` при недоступном/медленном менеджере больше не печатает
+  ошибку на каждую строку: диагностика троттлится (раз в 60 с на текст ошибки),
+  а отправка делает короткую паузу (backoff), при этом диагностика пишется в
+  исходный stderr, а не в перехватчик (иначе была рекурсия).
+
+### Ошибка GitHub Pages: `Get Pages site failed` / `Not Found`
+
+- В workflow `pages.yml` для `actions/configure-pages@v5` включён
+  `enablement: true` — он включает Pages (Source: GitHub Actions), если они
+  ещё не были включены.
+- Если токену не хватает прав, включите вручную: *Settings → Pages → Build
+  and deployment → Source: GitHub Actions*, затем перезапустите workflow.
+- Локально собрать и запушить сайт в `gh-pages`:
+  `.venv\Scripts\python.exe scripts\push_docs.py` (требует
+  `requirements-docs.txt`; `--build-only` — только собрать `site/`).
+
+### Сборка Windows exe
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
+# или .venv\Scripts\python.exe scripts\build_exe.py [--skip-icons] [--no-zip]
+```
+
+Скрипт сам ставит `pyinstaller`/`pillow` при отсутствии, перегенерирует
+иконки (`scripts/make_icons.py` — латинские `MC`, без tofu-глифов «??»),
+собирает `dist/manager_services.exe` и `dist/manager_services-windows.zip`
+(exe + `knowledge/` + `docs/` + `manager_client.py` + каталоги `plugins/`,
+`ai_tools/`). Если exe нужен без сети — заранее установите зависимости в
+`.venv` и запускайте с `--no-install`.
+
+### Админка `/admin`: белые кнопки / синяя боковая панель
+
+Исправлено: `web/admin_templates/sqladmin/base.html` включает тёмную тему
+Tabler (`data-bs-theme="dark"`), а `layout.html` переопределяет фон боковой
+панели, карточек, таблиц, полей и кнопок (`btn-light`/`btn-secondary` тёмные,
+`btn-primary` синий). Если видите старые стили — обновите страницу с Ctrl+F5
+или проверьте, что шаблоны попали в сборку exe (`web/admin_templates` в
+`manager_services.spec`).
+
 ### «Собрать логи» завершилось с ошибкой
 
 - проверьте `source_path` и тип логирования (`python_logging` для `logging.*` /
@@ -229,6 +294,18 @@ AI Worker не запущен или не может опрашивать БД:
   обрабатываются);
 - полностью динамические сообщения не извлекаются намеренно и считаются в
   `skipped_dynamic` — допишите их в `manual.md`.
+
+### Push-сервис не показывает статистику
+
+- Проверьте, что сервис создан с `mode=push` (для него не нужны `health_url` и
+  `source_path`), а в коде сервиса вызван `ManagerClient.from_env("имя").start()`.
+- `GET /api/services` покажет `last_heartbeat_at` и `heartbeat`; в таблице
+  процессов push-сервис появляется отдельной строкой со статистикой (CPU,
+  память, PID, потоки). Если строка есть, а цифр нет — сервис не прислал
+  соответствующие поля (`cpu`, `memory_mb`/`memory`, `pid`).
+- Если heartbeat не приходит дольше `SERVICE_HEARTBEAT_TTL`, сервис переходит
+  в `offline` и создаётся инцидент — проверьте `MANAGER_URL`, `APP_TOKEN` и
+  доступность менеджера с машины сервиса.
 
 ### Тестовый инцидент не создаётся
 
@@ -265,9 +342,10 @@ AI Worker не запущен или не может опрашивать БД:
   `SENTRY_RELEASE`, `SENTRY_TRACES_SAMPLE_RATE`. Необработанные ошибки FastAPI и
   ошибки фоновых задач/воркера отправляются через `capture_exception`.
 - Prometheus-метрики доступны на `/metrics`; конфиг для скрейпа —
-  `observability/prometheus.yml`, правила алертов — `observability/alerts.yml`;
-  legacy-запуск — `scripts/start_prometheus.ps1` (порт 9090, бинарь в
-  `tools/prometheus/`, TSDB — `data/prometheus/`).
+  `observability/prometheus.yml`, правила алертов — `observability/alerts.yml`.
+  Бинарь Prometheus ставится в `tools/prometheus/` скриптом
+  `scripts/install_tools.py`; запускать его можно вручную с этим конфигом
+  (порт 9090, TSDB — `data/prometheus/`).
 
 ## Тесты
 
@@ -283,16 +361,17 @@ Host/Origin/токен, защищённые настройки, очередь 
 
 ## Безопасность и ограничения
 
-- Приложение слушает `127.0.0.1`; встроенной аутентификации нет — не
-  публикуйте порт в сеть без reverse-proxy/авторизации.
+- Приложение слушает `127.0.0.1`; при необходимости доступа извне включите
+  `APP_TOKEN` (Bearer/Basic/X-API-Token/форма `/login`) и не публикуйте порт
+  без reverse-proxy/защиты.
 - `.env` содержит ключи API — не коммитить (файл в `.gitignore`); в
   `GET /api/settings` секрет не возвращается.
 - Путь `source_path` и команда запуска — доверенные данные локального
   администратора; веб-консоль исполняет указанную команду как процесс.
 - ИИ по умолчанию только рекомендует: `restart_service` отключён
   (`ALLOW_RESTART=0`); включение даёт агенту право выполнять `pm2 restart`.
-- Runtime-логи сторонних сервисов собираются, только если сервис запущен через
-  консоль (тогда внедряется `sitecustomize`); внешние лог-файлы автоматически
-  не подключаются.
-- Демо-сервисы `services/*`, pm2 и скрипты `scripts/` — legacy-слой; новый
-  функционал работает через `run.py` и веб-консоль.
+- Runtime-логи managed-сервисов собираются, если сервис запущен через консоль
+  (тогда внедряется `sitecustomize`); push-сервисы присылают логи по HTTP, а
+  внешние лог-файлы автоматически не подключаются.
+- Демо-сервисы `services/*` и `ecosystem.config.js` — опциональный слой для
+  pm2; основной функционал работает через `run.py` и веб-консоль.

@@ -5,7 +5,7 @@ sourceRefs: [web/app.py, web/admin.py, web/queries.py, web/metrics.py, web/templ
 lastReviewed: 2026-12-27
 ---
 
-# FastAPI-дашборд, API и SQLAdmin (Неделя 4)
+# FastAPI-дашборд, API и SQLAdmin
 
 Верхний уровень по архитектурному решению (п.1, п.2): **всегда доступный**
 FastAPI на `http://127.0.0.1:8000` — представление и API. ИИ здесь не вызывается:

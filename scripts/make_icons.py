@@ -1,4 +1,8 @@
-"""Сгенерировать иконки «МС» (тёмный фон, синие буквы) в assets/ и web/static/."""
+"""Сгенерировать иконки «MC» (тёмный фон, синие буквы) в assets/ и web/static/.
+
+Используем латинские M/C: визуально это те же «МС», но глифы есть в любом
+шрифте — иконка не превращается в «??» на машине без кириллического шрифта.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-TEXT = "МС"
+TEXT = "MC"
 BG = (15, 23, 42, 255)
 FG = (56, 189, 248, 255)
 
@@ -48,6 +52,18 @@ def make_icon(size: int = 256) -> Image.Image:
     return img
 
 
+def make_svg() -> str:
+    """Векторный favicon с теми же буквами (латиница — без tofu-глифов)."""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">\n'
+        '  <rect width="64" height="64" rx="14" fill="#0f172a"/>\n'
+        '  <text x="32" y="43" font-family="Arial, \'Segoe UI\', sans-serif" '
+        'font-size="29" font-weight="700"\n'
+        '        fill="#38bdf8" text-anchor="middle">MC</text>\n'
+        '</svg>\n'
+    )
+
+
 def main() -> int:
     (ROOT / "assets").mkdir(parents=True, exist_ok=True)
     (ROOT / "web" / "static").mkdir(parents=True, exist_ok=True)
@@ -64,6 +80,9 @@ def main() -> int:
         ROOT / "web" / "static" / "favicon.ico",
         format="ICO",
         sizes=[(16, 16), (32, 32), (48, 48), (64, 64)],
+    )
+    (ROOT / "web" / "static" / "favicon.svg").write_text(
+        make_svg(), encoding="utf-8"
     )
     print("icons generated:", ROOT / "assets" / "icon.png")
     return 0

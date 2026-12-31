@@ -82,21 +82,29 @@ C:\Python39x64\python.exe -m venv .venv
 
 ### 4.1. Добавить сервис
 
-На дашборде в разделе **«Сервисы и база знаний»** нажми **«+ Добавить сервис»**
-и заполни:
+На дашборде в разделе **«Сервисы и база знаний»** нажми **«+ Добавить сервис»**.
+Сначала выбери **режим сервиса** — от него зависит набор полей:
 
-| Поле | Пример | Пояснение |
-|---|---|---|
-| Имя сервиса | `sAuth` | Уникальное имя; используется в UI, логах, `knowledge/<service>/` |
-| Путь к исходникам | `C:\services\service-A` | Строка; файл `.py` или каталог |
-| Тип логирования | `python_logging` | Как парсить исходники (см. [04-services-and-logs.md](04-services-and-logs.md)) |
-| Команда запуска | пусто | Необязательно; если пусто — `python main.py` (или `app.py`/`__main__.py`/`run.py`) из каталога |
-| Автозапуск | выкл | Запускать вместе с веб-приложением |
+| Поле | Режим | Пример | Пояснение |
+|---|---|---|---|
+| Имя сервиса | все | `sAuth` | Уникальное имя; используется в UI, логах, `knowledge/<service>/` |
+| Режим сервиса | все | `managed` | `managed` — процесс запускает консоль; `external` — health-check URL; `push` — сервис сам шлёт heartbeat/логи |
+| Путь к исходникам | `managed` | `C:\services\service-A` | Строка; файл `.py` или каталог |
+| Тип логирования | `managed` | `python_logging` | Как парсить исходники (см. [04-services-and-logs.md](04-services-and-logs.md)) |
+| Команда запуска | `managed` | пусто | Необязательно; если пусто — `python main.py` (или `app.py`/`__main__.py`/`run.py`) из каталога |
+| Автозапуск | `managed` | выкл | Запускать вместе с веб-приложением |
+| Health URL | `external` | `http://127.0.0.1:8101/health` | Консоль периодически опрашивает URL; путь к исходникам не нужен |
 
-После сохранения сервис появляется в таблице «Процессы» как управляемый
-процесс и в таблице «Сервисы».
+Для **`push`** никаких дополнительных полей нет: сервис сам подключает
+`manager_client.py` (`ManagerClient.from_env("sAuth").start()`) и шлёт
+heartbeat/логи в менеджер. Подробное описание всех трёх режимов, настроек и
+примеров — в [04-services-and-logs.md](04-services-and-logs.md#режимы-сервисов).
 
-### 4.2. Запустить процесс сервиса (если нужно)
+После сохранения сервис появляется в таблице «Процессы» (managed — как процесс
+консоли, external/push — как наблюдаемая строка со статусом и статистикой) и в
+таблице «Сервисы».
+
+### 4.2. Запустить процесс managed-сервиса (если нужно)
 
 В таблице «Процессы» или в строке сервиса нажми **▶ Запустить**:
 
@@ -174,3 +182,22 @@ C:\Python39x64\python.exe -m venv .venv
 - `/admin` — SQLAdmin (CRUD по таблицам);
 - `/docs` — Swagger по REST API;
 - `/health`, `/ready`, `/stats`, `/metrics` — мониторинг.
+
+## 6. Сборка exe и документации
+
+```powershell
+# Windows exe + zip (dist/manager_services.exe, dist/manager_services-windows.zip)
+powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
+# или: .venv\Scripts\python.exe scripts\build_exe.py
+
+# MkDocs: собрать и опубликовать на GitHub Pages (gh-pages)
+.venv\Scripts\python.exe scripts\push_docs.py
+# только собрать в site/: ... scripts\push_docs.py --build-only
+```
+
+Скрипт сборки exe сам доустановит `pyinstaller`/`pillow` при необходимости,
+перегенерирует иконки (`scripts/make_icons.py`, буквы `MC` — без проблем со
+шрифтами), соберёт onefile по `manager_services.spec` и положит рядом с exe
+`knowledge/`, `docs/`, `manager_client.py` и каталоги `plugins/`, `ai_tools/`.
+В CI exe собирается workflow `build-exe.yml`, а сайт документации —
+`pages.yml`.

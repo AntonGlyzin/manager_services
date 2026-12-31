@@ -36,7 +36,7 @@ async def dashboard(
     incidents_service: IncidentService = Depends(get_incident_service),
     session: AsyncSession = Depends(get_session),
 ):
-    """Дашборд в стиле pm2 monit: процессы, сервисы, инциденты, задачи."""
+    """Дашборд: процессы, логи, сервисы, инциденты, задачи."""
     incidents = await incidents_service.list(limit=20)
     services = await catalog.list()
     stats_data = await db_stats(session)

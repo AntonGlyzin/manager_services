@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ t('Сервисы') }} — {{ t('МС') }}{% endblock %}
+{% block title %}{{ t('Сервисы') }} — {{ t('иМС') }}{% endblock %}
 {% block content %}
 <div class="toolbar" style="justify-content:space-between">
   <div>
@@ -24,7 +24,7 @@
   <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">{{ t('Токенов LLM') }}</div></div>
 </div>
 
-<h2>{{ t('Процессы') }} <span class="muted small" style="text-transform:none;font-weight:400">{{ t('(pm2 monit: статус, CPU, память, рестарты; клик по строке — логи)') }}</span></h2>
+<h2>{{ t('Процессы') }} <span class="muted small" style="text-transform:none;font-weight:400">{{ t('(статус, CPU, память, рестарты; клик по строке — логи)') }}</span></h2>
 <div class="panel" style="padding:0; overflow:hidden">
   <table class="monit" id="processes-table">
     <thead>
@@ -54,13 +54,13 @@
 <h2>Сервисы и база знаний</h2>
 <div class="toolbar">
   <button type="button" id="btn-add-service" class="success">+ Добавить сервис</button>
-  <span class="muted small">Путь к исходникам — строкой; тип логирования определяет парсер шаблонов</span>
+  <span class="muted small">Режим определяет способ наблюдения: managed — процесс консоли, external — health-check по URL, push — heartbeat от сервиса</span>
 </div>
 <div class="panel" style="padding:0; overflow:hidden">
   <table id="services-table">
     <thead>
       <tr>
-        <th>#</th><th>Имя</th><th>Путь к исходникам</th><th>Тип логирования</th>
+        <th>#</th><th>Имя</th><th>Режим</th><th>Путь к исходникам / адрес</th><th>Тип логирования</th>
         <th>Знания (knowledge/)</th><th>Действия</th>
       </tr>
     </thead>
@@ -69,8 +69,9 @@
       <tr>
         <td>{{ s.id }}</td>
         <td>{{ s.name }}</td>
-        <td class="mono">{{ s.source_path or '—' }}</td>
-        <td>{{ s.logging_type }}</td>
+        <td><span class="pill">{{ s.mode or 'managed' }}</span></td>
+        <td class="mono">{{ s.source_path if (s.mode or 'managed') == 'managed' else (s.health_url or '—') }}</td>
+        <td>{{ s.logging_type if (s.mode or 'managed') == 'managed' else '—' }}</td>
         <td class="muted">—</td>
         <td class="muted">…</td>
       </tr>
@@ -93,13 +94,14 @@
   <select id="incident-suggestion" style="max-width:460px" title="Готовая сводка из шаблонов логов сервиса"></select>
   <button type="button" onclick="createIncident()">Создать (в очередь)</button>
 </div>
-<textarea id="incident-summary" rows="2" style="width:100%;margin-bottom:12px"
+<textarea id="incident-summary" rows="2" style="width:100%;margin-bottom:12px;resize:none"
           placeholder="Сводка инцидента — выберите подсказку выше или напишите свою"></textarea>
+<div class="table-scroll">
 <table>
   <thead>
     <tr><th>#</th><th>Сервис</th><th>Сводка</th><th>Статус</th><th>ИИ</th><th>Создан</th></tr>
   </thead>
-  <tbody>
+  <tbody id="incidents-body">
   {% for inc in incidents %}
     <tr>
       <td><a href="/incidents/{{ inc.id }}">#{{ inc.id }}</a></td>
@@ -120,6 +122,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 
 <!-- Модальное окно добавления/редактирования сервиса -->
 <div class="modal-bg" id="service-modal">
@@ -128,34 +131,43 @@
     <input type="hidden" id="svc-id">
     <label for="svc-name">Имя сервиса</label>
     <input type="text" id="svc-name" placeholder="например, sAuth">
-    <label for="svc-path">Путь к исходникам (файл или каталог)</label>
-    <input type="text" id="svc-path" placeholder="C:\services\service-A\">
-    <label for="svc-logging">Тип логирования</label>
-    <select id="svc-logging">
-      {% for t in log_types %}
-      <option value="{{ t.name }}" title="{{ t.description }}">{{ t.title }}</option>
-      {% endfor %}
-    </select>
-    <div class="muted small" id="svc-logging-help" style="margin-top:6px"></div>
-    <label for="svc-cmd">Команда запуска (необязательно)</label>
-    <input type="text" id="svc-cmd" placeholder="например: C:\Python39\python.exe main.py; пусто — python main.py из каталога">
-    <div class="muted small" style="margin-top:4px">
-      Если пусто: для каталога берётся main.py / app.py / __main__.py / run.py,
-      для .py-файла — запуск через Python текущего окружения.
-    </div>
     <label for="svc-mode">Режим сервиса</label>
     <select id="svc-mode">
       <option value="managed">managed — процесс запускает консоль</option>
       <option value="external">external — внешний сервис (health-check по URL)</option>
       <option value="push">push — сервис сам шлёт heartbeat на /api/services/&lt;name&gt;/heartbeat</option>
     </select>
-    <label for="svc-health">Health URL (для внешнего сервиса)</label>
-    <input type="text" id="svc-health" placeholder="http://127.0.0.1:8101/health">
-    <div class="muted small" style="margin-top:4px">
-      Для external консоль не запускает процесс, а периодически опрашивает URL;
-      при недоступности создаётся инцидент. Для managed поле можно не заполнять.
+    <div class="muted small" id="svc-mode-help" style="margin-top:4px"></div>
+    <div id="svc-field-path">
+      <label for="svc-path">Путь к исходникам (файл или каталог)</label>
+      <input type="text" id="svc-path" placeholder="C:\services\service-A\">
     </div>
-    <label class="checkbox-row" style="margin-top:10px">
+    <div id="svc-field-logging">
+      <label for="svc-logging">Тип логирования</label>
+      <select id="svc-logging">
+        {% for t in log_types %}
+        <option value="{{ t.name }}" title="{{ t.description }}">{{ t.title }}</option>
+        {% endfor %}
+      </select>
+      <div class="muted small" id="svc-logging-help" style="margin-top:6px"></div>
+    </div>
+    <div id="svc-field-cmd">
+      <label for="svc-cmd">Команда запуска (необязательно)</label>
+      <input type="text" id="svc-cmd" placeholder="например: C:\Python39\python.exe main.py; пусто — python main.py из каталога">
+      <div class="muted small" style="margin-top:4px">
+        Если пусто: для каталога берётся main.py / app.py / __main__.py / run.py,
+        для .py-файла — запуск через Python текущего окружения.
+      </div>
+    </div>
+    <div id="svc-field-health">
+      <label for="svc-health">Health URL (для внешнего сервиса)</label>
+      <input type="text" id="svc-health" placeholder="http://127.0.0.1:8101/health">
+      <div class="muted small" style="margin-top:4px">
+        Для external консоль не запускает процесс, а периодически опрашивает URL;
+        при недоступности создаётся инцидент.
+      </div>
+    </div>
+    <label class="checkbox-row" style="margin-top:10px" id="svc-field-autostart">
       <input type="checkbox" id="svc-autostart">
       <span>Запускать автоматически вместе с веб-приложением</span>
     </label>
@@ -268,7 +280,9 @@ function renderProcesses(items) {
     return;
   }
   body.innerHTML = items.map(function (p) {
-    const managed = p.source === 'managed';
+    const source = p.source || 'managed';
+    const managed = source === 'managed';
+    const mode = p.mode || source;
     const sel = selectedProcess === p.name ? ' selected' : '';
     const status = p.status || 'unknown';
     const actions = managed
@@ -276,11 +290,13 @@ function renderProcesses(items) {
         '<button type="button" class="small secondary" data-proc-action="start" data-proc="' + esc(p.name) + '">▶</button>' +
         '<button type="button" class="small secondary" data-proc-action="stop" data-proc="' + esc(p.name) + '">■</button>' +
         '<button type="button" class="small secondary" data-proc-action="restart" data-proc="' + esc(p.name) + '">↻</button></div>'
-      : '<span class="pill">pm2</span>';
+      : '<span class="pill">' + esc(source === 'pm2' ? 'pm2' : mode) + '</span>';
     const title = p.title && p.title !== p.name ? ' <span class="muted small">' + esc(p.title) + '</span>' : '';
+    const modeBadge = (source === 'push' || source === 'external')
+      ? ' <span class="pill">' + esc(mode) + '</span>' : '';
     const err = p.error ? '<div class="small" style="color:#fca5a5;max-width:320px">' + esc(p.error) + '</div>' : '';
     return '<tr class="clickable' + sel + '" data-proc-row="' + esc(p.name) + '" data-title="' + esc(p.title || p.name) + '">' +
-      '<td><strong class="mono">' + esc(p.name) + '</strong>' + title + err + '</td>' +
+      '<td><strong class="mono">' + esc(p.name) + '</strong>' + modeBadge + title + err + '</td>' +
       '<td><span class="badge b-' + esc(status) + '">' + esc(status) + '</span>' +
       (p.note ? ' <span class="muted small">' + esc(p.note) + '</span>' : '') + '</td>' +
       '<td class="num-cell mono">' + (p.cpu == null ? '—' : p.cpu + '%') + '</td>' +
@@ -426,6 +442,7 @@ function openServiceModal(service) {
   document.getElementById('svc-mode').value = service ? (service.mode || 'managed') : 'managed';
   document.getElementById('svc-health').value = service ? (service.health_url || '') : '';
   document.getElementById('svc-autostart').checked = !!(service && service.autostart);
+  updateModeFields();
   updateLoggingHelp();
 }
 function closeServiceModal() { document.getElementById('service-modal').classList.remove('open'); }
@@ -434,20 +451,46 @@ function updateLoggingHelp() {
   const item = logTypes.find(function (t) { return t.name === val; });
   document.getElementById('svc-logging-help').textContent = item ? item.description : '';
 }
+function updateModeFields() {
+  const mode = document.getElementById('svc-mode').value;
+  const managed = mode === 'managed';
+  const external = mode === 'external';
+  document.getElementById('svc-field-path').style.display = managed ? '' : 'none';
+  document.getElementById('svc-field-logging').style.display = managed ? '' : 'none';
+  document.getElementById('svc-field-cmd').style.display = managed ? '' : 'none';
+  document.getElementById('svc-field-autostart').style.display = managed ? '' : 'none';
+  document.getElementById('svc-field-health').style.display = external ? '' : 'none';
+  const help = document.getElementById('svc-mode-help');
+  if (managed) {
+    help.textContent = tr('managed: консоль запускает процесс из пути к исходникам, собирает stdout/stderr и умеет автозапуск.');
+  } else if (external) {
+    help.textContent = tr('external: консоль не запускает процесс, а периодически опрашивает Health URL; при недоступности создаёт инцидент.');
+  } else {
+    help.textContent = tr('push: сервис сам шлёт heartbeat и логи в менеджер (manager_client.py, POST /api/heartbeat и /api/services/<name>/logs).');
+  }
+}
 document.getElementById('svc-logging').addEventListener('change', updateLoggingHelp);
+document.getElementById('svc-mode').addEventListener('change', updateModeFields);
 document.getElementById('btn-add-service').addEventListener('click', function () { openServiceModal(null); });
 
 async function saveService() {
   const id = document.getElementById('svc-id').value;
+  const mode = document.getElementById('svc-mode').value;
   const body = {
     name: document.getElementById('svc-name').value.trim(),
-    source_path: document.getElementById('svc-path').value.trim(),
-    logging_type: document.getElementById('svc-logging').value,
-    start_command: document.getElementById('svc-cmd').value.trim(),
-    autostart: document.getElementById('svc-autostart').checked,
-    mode: document.getElementById('svc-mode').value,
-    health_url: document.getElementById('svc-health').value.trim()
+    mode: mode
   };
+  if (mode === 'managed') {
+    body.source_path = document.getElementById('svc-path').value.trim();
+    body.logging_type = document.getElementById('svc-logging').value;
+    body.start_command = document.getElementById('svc-cmd').value.trim();
+    body.autostart = document.getElementById('svc-autostart').checked;
+    body.health_url = '';
+  } else if (mode === 'external') {
+    body.health_url = document.getElementById('svc-health').value.trim();
+  } else {
+    body.health_url = '';
+  }
   if (!body.name) { alert('Введите имя сервиса'); return; }
   const resp = await fetch(id ? '/api/services/' + id : '/api/services', {
     method: id ? 'PATCH' : 'POST',
@@ -487,7 +530,7 @@ async function collectLogs(id) {
 function renderServices(services) {
   const body = document.getElementById('services-body');
   if (!services.length) {
-    body.innerHTML = '<tr><td colspan="6" class="muted">Сервисов нет — нажмите «Добавить сервис».</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="muted">Сервисов нет — нажмите «Добавить сервис».</td></tr>';
     return;
   }
   body.innerHTML = services.map(function (s) {
@@ -495,20 +538,29 @@ function renderServices(services) {
     const knowledge = files.length
       ? files.map(function (f) { return '<span class="pill">' + esc(f) + '</span>'; }).join(' ')
       : '<span class="muted">—</span>';
-    const cmd = s.start_command
+    const mode = s.mode || 'managed';
+    const managed = mode === 'managed';
+    const cmd = managed && s.start_command
       ? '<div class="muted small mono">cmd: ' + esc(s.start_command) + '</div>' : '';
-    const auto = s.autostart ? ' <span class="pill" title="Запускается вместе с веб-приложением">автозапуск</span>' : '';
+    const auto = managed && s.autostart ? ' <span class="pill" title="Запускается вместе с веб-приложением">автозапуск</span>' : '';
+    const addr = managed
+      ? (s.source_path || '—')
+      : (mode === 'external' ? (s.health_url || '—') : (s.last_heartbeat_at ? 'heartbeat: ' + s.last_heartbeat_at : '—'));
+    const procBtns = managed
+      ? '<button type="button" class="small success" data-svc-proc="start" data-svc-name="' + esc(s.name) + '" data-proc-name="' + esc(s.name) + '">▶ Запустить</button>' +
+        '<button type="button" class="small secondary" data-svc-proc="restart" data-proc-name="' + esc(s.name) + '">↻</button>' +
+        '<button type="button" class="small secondary" data-svc-proc="stop" data-proc-name="' + esc(s.name) + '">■</button>' +
+        '<button type="button" class="small" data-svc-collect="' + s.id + '" data-svc-name="' + esc(s.name) + '">Собрать логи</button>'
+      : '';
     return '<tr data-service-id="' + s.id + '">' +
       '<td>' + s.id + '</td>' +
       '<td><strong>' + esc(s.name) + '</strong>' + auto + '<div class="muted small">' + esc(s.status || '') + '</div>' + cmd + '</td>' +
-      '<td class="mono small" style="max-width:420px;word-break:break-all">' + esc(s.source_path || '—') + '</td>' +
-      '<td><span class="pill">' + esc(s.logging_type) + '</span></td>' +
+      '<td><span class="pill">' + esc(mode) + '</span></td>' +
+      '<td class="mono small" style="max-width:420px;word-break:break-all">' + esc(addr) + '</td>' +
+      '<td>' + (managed ? '<span class="pill">' + esc(s.logging_type) + '</span>' : '<span class="muted">—</span>') + '</td>' +
       '<td>' + knowledge + '</td>' +
       '<td><div class="btn-group">' +
-      '<button type="button" class="small success" data-svc-proc="start" data-svc-name="' + esc(s.name) + '" data-proc-name="' + esc(s.name) + '">▶ Запустить</button>' +
-      '<button type="button" class="small secondary" data-svc-proc="restart" data-proc-name="' + esc(s.name) + '">↻</button>' +
-      '<button type="button" class="small secondary" data-svc-proc="stop" data-proc-name="' + esc(s.name) + '">■</button>' +
-      '<button type="button" class="small" data-svc-collect="' + s.id + '" data-svc-name="' + esc(s.name) + '">Собрать логи</button>' +
+      procBtns +
       '<button type="button" class="small secondary" data-svc-edit="' + s.id + '">✎</button>' +
       '<button type="button" class="small danger" data-svc-delete="' + s.id + '" data-svc-name="' + esc(s.name) + '">✕</button>' +
       '</div></td></tr>';
@@ -591,6 +643,51 @@ document.getElementById('services-body').addEventListener('click', function (ev)
   }
 });
 
+// ---------- список инцидентов (автообновление без перезагрузки страницы) ----------
+let incidentsSig = null;
+function fmtIncidentDate(iso) {
+  if (!iso) return '—';
+  return String(iso).replace('T', ' ').slice(0, 19);
+}
+function renderIncidents(items) {
+  const body = document.getElementById('incidents-body');
+  if (!body) return;
+  const list = items || [];
+  const sig = list.map(function (inc) {
+    return inc.id + ':' + (inc.status || '') + ':' + (inc.service || '') + ':' +
+      (inc.summary || '') + ':' + (inc.created_at || '') + ':' +
+      (inc.analyses || []).map(function (a) { return a.ai_status; }).join(',');
+  }).join('|');
+  if (sig === incidentsSig) return;
+  incidentsSig = sig;
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="6" class="muted">Инцидентов пока нет — создайте тестовый.</td></tr>';
+    return;
+  }
+  body.innerHTML = list.map(function (inc) {
+    const analyses = (inc.analyses || []).length
+      ? inc.analyses.map(function (a) {
+          return '<span class="badge b-' + esc(a.ai_status) + '">' + esc(a.ai_status) + '</span>';
+        }).join(' ')
+      : '<span class="muted">—</span>';
+    return '<tr>' +
+      '<td><a href="/incidents/' + encodeURIComponent(inc.id) + '">#' + esc(inc.id) + '</a></td>' +
+      '<td>' + esc(inc.service || '—') + '</td>' +
+      '<td>' + esc(inc.summary || '') + '</td>' +
+      '<td><span class="badge b-' + esc(inc.status || '') + '">' + esc(inc.status || '') + '</span></td>' +
+      '<td>' + analyses + '</td>' +
+      '<td class="muted">' + esc(fmtIncidentDate(inc.created_at)) + '</td>' +
+      '</tr>';
+  }).join('');
+}
+async function loadIncidents() {
+  try {
+    const resp = await fetch('/api/incidents?limit=20');
+    if (!resp.ok) return;
+    renderIncidents(await resp.json());
+  } catch (e) { /* временная ошибка сети — попробуем на следующем тике */ }
+}
+
 // ---------- переиндексация и инциденты ----------
 document.getElementById('btn-reindex').addEventListener('click', async function () {
   const btn = this;
@@ -644,8 +741,10 @@ async function createIncident() {
 // ---------- периодическое обновление ----------
 loadProcesses();
 loadServices();
+loadIncidents();
 setInterval(loadProcesses, 2500);
 setInterval(function () { if (selectedProcess) loadLogs(); }, 2500);
 setInterval(loadServices, 8000);
+setInterval(loadIncidents, 3000);
 </script>
 {% endblock %}

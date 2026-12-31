@@ -196,3 +196,20 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - Настройки `LOG_INCIDENT_ENABLED` (default 1), `LOG_INCIDENT_WINDOW_SECONDS` (default 60); watcher стартует/останавливается в lifespan `web/factory.py`; `pytest -q` → 84 passed.
 - Тесты: `tests/test_log_incident_watcher.py` (объединение окна, фильтр WARNING, stale/fresh по времени, disabled).
 
+## [2026-12-31] fix/feat | UI режимов, push-статистика, RAG eval/отзывчивость, exe/MkDocs, документация
+- Документация: убраны упоминания «Неделя»/учебного плана из README/AGENTS/docs/requirements/ecosystem; `.opencode/wiki/architecture.md` переписан под фактическую архитектуру (3 режима, плагины, AI Worker, RAG, наблюдаемость, exe/MkDocs).
+- Иконки: `scripts/make_icons.py` и `favicon.svg` используют латинские `MC` (нет tofu «??» без кириллического шрифта), `assets/icon.ico/png` и `web/static/favicon.*` перегенерированы.
+- Сервисы: форма зависит от режима (managed — путь/логирование/команда/автозапуск; external — только health_url; push — только имя); `ServiceCatalog` очищает неподходящие поля; у external/push нет кнопок процесса/сбора логов.
+- Push-статистика: `ProcessService.list_processes()` добавляет виртуальные строки external/push, парсит `heartbeat_payload` (CPU, память, PID, потоки, время heartbeat) и отдаёт в `GET /api/processes`; UI показывает режим и статистику; заголовок «Процессы» без привязки к pm2.
+- UI: поле сводки инцидента `resize:none`, таблица инцидентов в `.table-scroll` (прокрутка как у логов); SQLAdmin — своя `base.html` с `data-bs-theme=dark` и тёмными кнопками/карточками/синей боковой панелью в стиле консоли.
+- RAG: `Embedder`/`Reranker` сначала грузят модели с `local_files_only=True` (устранён зависший старт оценки на 2% из-за HF 429/сети), `rag_eval` прогревает модели с прогрессом 3–4%, `evaluate` отдаёт GIL; `JobManager` запускает фоновые задачи с пониженным приоритетом (`runtime/priority.py`).
+- `manager_client.py`: диагностика в исходный stderr (исправлена рекурсия через перехватчик), троттлинг повторных ошибок (60 с), backoff при недоступном менеджере, timeout 5 с.
+- Упаковка/сайт: `scripts/build_exe.py`/`.ps1` (PyInstaller onefile + zip с docs/knowledge/manager_client, автоген иконок), `scripts/push_docs.py`/`.ps1` (MkDocs build/gh-deploy), `requirements-docs.txt`; workflow pages включает Pages (`enablement: true`), build-exe использует скрипт.
+- Тесты: +проверка push-статистики в `/api/processes` и backoff клиента; `pytest -q` → 85 passed.
+
+## [2026-12-31] fix | Push CPU/память, логи через logging, live-обновление инцидентов
+- `manager_client.process_memory_mb()`: исправлены ctypes argtypes/restype для `GetProcessMemoryInfo` (64-битный pseudo-handle) — раньше возвращал 0.0; добавлен `process_cpu_times()` и расчёт `cpu` % в `collect_stats()` (heartbeat теперь несёт `cpu`, `memory_mb`, `threads`, `pid`).
+- `manager_client.redirect_stderr()`: подключает уже существующие `logging.StreamHandler` (кроме FileHandler) с сохранением уровня `record.levelname` и восстановлением в `stop()`; раньше ConsoleHandler, созданный до `start()`, писал мимо менеджера. Копия `manager_client.py` обновлена в `C:\git\server\sAuth`.
+- Дашборд: список инцидентов обновляется каждые 3 с через `/api/incidents?limit=20` без перезагрузки (сигнатура против лишних перерисовок).
+- Тесты: +`test_manager_client_forwards_existing_logging_handlers`, `test_process_memory_and_cpu_helpers`; `pytest -q` → 87 passed.
+

@@ -10,12 +10,12 @@ lastReviewed: 2026-12-27
 Каталог знаний по проекту «менеджер сервисов».
 
 ## Обзор
-- [[architecture]] — архитектурное решение проекта (перенесено из `решение.txt`).
-- [[entities/supervisor-layer]] — слой супервизора: pm2 + сбор логов + sitecustomize.
+- [[architecture]] — актуальная архитектура и итоговые решения проекта.
+- [[entities/supervisor-layer]] — слой супервизора: managed/pm2 + сбор логов + sitecustomize.
 - [[entities/demo-services]] — пять демо-сервисов (auth/orders/payments/notifications/reports).
-- [[entities/rag-pipeline]] — RAG-конвейер Недели 2 (чанки → поиск → реранкинг → оценка).
-- [[entities/ai-worker]] — AI Worker и слой данных Недели 3 (SQLite + агент + LLM).
-- [[entities/web-api]] — FastAPI-дашборд, REST API и SQLAdmin Недели 4.
+- [[entities/rag-pipeline]] — RAG-конвейер (чанки → поиск → реранкинг → оценка).
+- [[entities/ai-worker]] — AI Worker и слой данных (SQLite + агент + LLM).
+- [[entities/web-api]] — FastAPI-дашборд, REST API и SQLAdmin.
 - [[entities/web-console]] — веб-консоль v0.5: единый запуск, pm2-monit, плагины, сбор логов из кода, настройки LLM/RAG.
 - `docs/` — пользовательская и техническая документация (архитектура, быстрый старт, веб-консоль, сервисы/логи, RAG, AI/LLM, плагины, настройки, API, эксплуатация).
 - [[concepts/log-injection-sitecustomize]] — как plain-text-сервисы становятся JSONL без правки кода.

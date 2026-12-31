@@ -17,7 +17,7 @@ class ServiceCreate(BaseModel):
         "", description="Команда запуска (необязательно; по умолчанию python main.py)"
     )
     autostart: bool = Field(False, description="Запускать вместе с веб-приложением")
-    mode: str = Field("managed", description="managed | external")
+    mode: str = Field("managed", description="managed | external | push")
     health_url: str = Field("", description="URL health-check для внешнего сервиса")
 
 

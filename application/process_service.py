@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,11 +53,82 @@ class ProcessService:
             statuses = await asyncio.to_thread(statuses_fn)
             if statuses:
                 await self._services.sync_statuses(statuses)
+        # external/push-сервисы не являются процессами ОС, но должны
+        # отображаться в таблице процессов со своей статистикой.
+        if hasattr(self._services, "list"):
+            try:
+                services = await self._services.list()
+            except Exception:  # noqa: BLE001 — тестовые репозитории могут не иметь list
+                services = []
+            existing = {str(item.get("name")) for item in items}
+            for svc in services:
+                mode = (svc.mode or "managed").strip().lower()
+                if mode not in ("external", "push") or svc.name in existing:
+                    continue
+                items.append(self._virtual_process(svc, mode))
+                existing.add(svc.name)
         config = AiConfig()
         return {
             "processes": items,
             "llm_provider": config.llm_provider,
             "llm_model": config.llm_model,
+        }
+
+    def _virtual_process(self, svc, mode: str) -> Dict[str, Any]:
+        """Строка таблицы процессов для external/push-сервиса."""
+        safe_name = re.sub(r"[^\w.-]+", "_", svc.name or "service")
+        payload: Dict[str, Any] = {}
+        if mode == "push" and svc.heartbeat_payload:
+            try:
+                parsed = json.loads(svc.heartbeat_payload)
+                if isinstance(parsed, dict):
+                    payload = parsed
+            except (TypeError, ValueError):
+                payload = {}
+        memory_mb = payload.get("memory_mb")
+        memory = None
+        try:
+            if memory_mb is not None:
+                memory = float(memory_mb) * 1024 * 1024
+            elif payload.get("memory") is not None:
+                memory = float(payload["memory"])
+        except (TypeError, ValueError):
+            memory = None
+        cpu = payload.get("cpu")
+        try:
+            cpu = float(cpu) if cpu is not None else None
+        except (TypeError, ValueError):
+            cpu = None
+        threads = payload.get("threads")
+        note_parts = []
+        if mode == "push":
+            if threads is not None:
+                note_parts.append(f"threads: {threads}")
+            if svc.last_heartbeat_at:
+                note_parts.append(f"heartbeat: {svc.last_heartbeat_at}")
+        elif mode == "external" and svc.health_url:
+            note_parts.append(svc.health_url)
+        return {
+            "name": svc.name,
+            "title": svc.name,
+            "source": mode,
+            "mode": mode,
+            "kind": "service",
+            "status": svc.status or "unknown",
+            "pid": payload.get("pid") if mode == "push" else None,
+            "cpu": cpu,
+            "memory": memory,
+            "restarts": None,
+            "uptime_seconds": payload.get("uptime_seconds") if mode == "push" else None,
+            "error": "",
+            "note": " · ".join(note_parts),
+            "health_url": svc.health_url or "",
+            "heartbeat_at": (
+                svc.last_heartbeat_at.isoformat() if svc.last_heartbeat_at else None
+            ),
+            "heartbeat": payload,
+            "out_log": str(self._logs_dir / f"{safe_name}.out.log"),
+            "err_log": str(self._logs_dir / f"{safe_name}.err.log"),
         }
 
     async def perform_action(self, name: str, action: str) -> dict:
