@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Документация') }} — {{ t('МС') }}{% endblock %}
+{% block head %}
+<style>
+  .doc-body pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; line-height:1.45; white-space:pre; }
+  .doc-body code { font-family:ui-monospace,Consolas,monospace; background:#0b1220; padding:1px 4px; border-radius:4px; font-size:12.5px; }
+  .doc-body pre code { background:transparent; padding:0; }
+  .doc-body table { width:auto; margin:10px 0; }
+  .doc-body h1 { font-size:22px; margin-top:0; }
+  .doc-body h2 { font-size:17px; color:var(--text); text-transform:none; letter-spacing:0; margin-top:22px; }
+  .doc-body h3 { font-size:15px; margin-top:16px; }
+  .doc-body ul { padding-left:22px; }
+  .doc-body blockquote { border-left:3px solid var(--accent); margin:8px 0; padding:4px 12px; color:var(--muted); }
+</style>
+{% endblock %}
+{% block content %}
+<div class="grid-2" style="grid-template-columns: 260px minmax(0, 1fr); align-items:start">
+  <div class="panel">
+    <h3 style="margin-top:0">{{ t('Документация') }}</h3>
+    {% for d in docs %}
+      <div style="margin:6px 0">
+        {% if current and current.name == d.name %}
+          <strong>{{ d.title }}</strong>
+        {% else %}
+          <a href="/documentation/{{ d.name }}">{{ d.title }}</a>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  <div class="panel doc-body">
+    {% if current %}
+      <h1>{{ current.title }}</h1>
+      {{ current.html | safe }}
+    {% else %}
+      <p class="muted">{{ t('Документация не найдена (каталог docs/ отсутствует).') }}</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

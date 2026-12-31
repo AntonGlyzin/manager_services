@@ -1,0 +1,227 @@
+# Справочник REST API
+
+Базовый URL: `http://127.0.0.1:8000`. Формат — JSON (кроме `/metrics` и
+`/api/logs/{name}` — текст). Swagger: `/docs`, ReDoc: `/redoc`,
+OpenAPI: `/openapi.json`.
+
+## Аутентификация и защита
+
+- Если задан `APP_TOKEN`: все маршруты (кроме `/health`, `/login`, `/logout`)
+  требуют токен: `Authorization: Bearer <token>`, `Authorization: Basic`
+  (логин или пароль = токен), `X-API-Token: <token>` или cookie `app_token`
+  (форма `POST /login` с полями `token`, `next`; `GET /logout` — выход).
+  Без токена: HTML-GET → 303 на `/login?next=...`, API/прочие → 401.
+- `Host` всегда проверяется: только loopback, `testserver` и `APP_ALLOWED_HOSTS`
+  (иначе 400 `invalid host header`).
+- Для небезопасных методов (`POST/PUT/PATCH/DELETE`) `Origin` должен быть
+  своим (иначе 403), `Sec-Fetch-Site` — `same-origin`/`none` (иначе 403).
+- При пустом `APP_TOKEN` на loopback авторизация не требуется (Host/Origin
+  проверки при этом всё равно работают).
+
+## Мониторинг
+
+| Метод | Путь | Ответ |
+|---|---|---|
+| GET | `/health` | `{"status": "ok"}` |
+| GET | `/ready` | `{"status": "ready", "db": true, "llm": true, "llm_provider": "external"}`; 503 если БД недоступна |
+| GET | `/stats` | HTTP-метрики (`requests_total`, `errors_total`, `avg_latency_seconds`, `uptime_seconds`) + `business` |
+| GET | `/metrics` | Prometheus-экспозиция (`manager_http_*`, `manager_services_total`, `manager_restarts_total`, `manager_tokens_used_total`, `manager_incidents_total{status}`, `manager_ai_analyses_total{ai_status}`, `manager_llm_up`) |
+
+## Сервисы
+
+### `GET /api/services`
+Список сервисов:
+```json
+[{
+  "id": 1, "name": "sAuth", "status": "online",
+  "source_path": "C:\\services\\service-A",
+  "logging_type": "python_logging", "start_command": "",
+  "autostart": false, "last_restart_at": null,
+  "knowledge_dir": "...\\knowledge\\sAuth",
+  "knowledge_files": ["manual.md", "sAuth_logs.md"]
+}]
+```
+
+### `POST /api/services` → 201
+Тело:
+```json
+{
+  "name": "sAuth",
+  "source_path": "C:\\services\\service-A",
+  "logging_type": "python_logging",
+  "start_command": "",
+  "autostart": false
+}
+```
+Проверки: имя не пустое и не зарезервировано (`ai_worker`, `llama_server`),
+имя уникально (409), `logging_type` ∈ `LOG_PARSERS` (иначе 400). После создания
+сервис регистрируется в `ProcessManager`. Ответ — объект сервиса.
+
+### `PATCH /api/services/{id}`
+Частичное обновление любого из полей `name`, `source_path`, `logging_type`,
+`start_command`, `autostart`. Переименование останавливает старый процесс и
+регистрирует новый; при изменении команды/пути процесс пересоздаётся. 404 —
+нет сервиса; 409 — имя занято; 400 — невалидные поля.
+
+### `DELETE /api/services/{id}`
+Останавливает и убирает процесс, удаляет сервис и связанные инциденты, анализы,
+историю перезапусков. Каталог `knowledge/<service>/` остаётся. 404 — нет сервиса.
+
+### `POST /api/services/{id}/collect-logs` → 202
+Запускает фоновую задачу `collect_logs` с параметрами из БД. Если у сервиса
+нет `source_path` — 400. Если такая задача уже выполняется — 409
+`{"detail": {"message": ..., "job": {...}}}`. Ответ — снимок задачи.
+
+### `GET /api/services/{id}/incident-suggestions`
+Подсказки сводок для тестового инцидента:
+```json
+{"service": "sAuth", "suggestions": [{"title": "ERROR: Can't push backend reply", "summary": "..."}]}
+```
+Источники: встроенные пресеты для демо-сервисов и шаблоны из
+`knowledge/<service>/*_logs.md` (CRITICAL/ERROR/WARNING/INFO/DEBUG, до 8),
+fallback — общая проверка сервиса.
+
+## Инциденты и отчёты
+
+### `GET /api/incidents?status=&limit=50`
+Список инцидентов с анализами. `limit` ограничивается 1..200.
+
+### `POST /api/incidents` → 201
+Тело: `{"service_name": "sAuth", "summary": "текст (мин. 3 символа)"}`.
+Если сервиса нет — 404. Создаёт `incidents.status = "pending"` (очередь AI
+Worker). Ответ: `{"id", "status", "service", "summary"}`.
+
+### `GET /api/incidents/{id}`
+Инцидент + `analyses` (`ai_status`, `root_cause`, `recommendation`,
+`tokens_used`, `created_at`). 404 — нет инцидента.
+
+### `GET /api/stats`
+Бизнес-агрегаты по БД: `services_total`, `restarts_total`,
+`incidents_by_status`, `ai_analyses_by_status`, `tokens_used_total`.
+
+### `GET /api/reports`
+`{"services": [{"service", "status", "last_restart_at", "incidents_total",
+"incidents_done", "incidents_failed", "incidents_open", "restarts",
+"tokens_used"}]}`.
+
+## Плагины и задачи
+
+| Метод | Путь | Описание |
+|---|---|---|
+| GET | `/api/plugins` | `[{name, title, description, category, params: [...]}]` |
+| POST | `/api/plugins/{name}/run` | Тело `{"params": {...}}`; 202 — снимок задачи; 400 — ошибка параметров; 404 — нет плагина; 409 — задача с тем же `lock_key` уже идёт (`detail.job`) |
+| GET | `/api/jobs?limit=30` | Последние задачи (новые первыми, история до 100) |
+| GET | `/api/jobs/{id}` | Снимок задачи: `id, kind, title, lock_key, status, progress, message, result, error, created_at, started_at, finished_at` |
+
+Статусы задач: `queued`, `running`, `done`, `error`. Прогресс — 0..100.
+
+Примеры тел для встроенных плагинов:
+```json
+collect_logs: {"params": {"service_name": "sAuth", "source_path": "...", "logging_type": "python_logging"}}
+rag_index:    {"params": {}}
+rag_search:   {"params": {"query": "Cannot connect to DB", "top_k": 3, "rerank": true}}
+rag_eval:     {"params": {"use_rerank": true}}
+llm_check:    {"params": {}}
+```
+
+## Настройки
+
+### `GET /api/settings`
+Возвращает:
+```json
+{
+  "settings": {"LLM_PROVIDER": "external", "LLM_EXTERNAL_MODEL": "...", "...": "..."},
+  "llm_models": ["opencode-go/deepseek-v4.1-flash"],
+  "llm_api_key_set": true,
+  "llm_api_key_source": "token_file",
+  "index_affecting_keys": ["RAG_EMBED_MODEL", "..."],
+  "llm_provider": "external",
+  "rag_index": {"index_dir": "...", "knowledge_dir": "...", "chunks_exists": true, "vectors_exists": true, "chunks_mtime": 1766900000.0}
+}
+```
+`LLM_EXTERNAL_API_KEY` и `LLM_MODELS` в `settings` не входят (секрет не
+раскрывается; список моделей — отдельным полем).
+
+### `PUT /api/settings`
+Тело:
+```json
+{
+  "settings": {"LLM_PROVIDER": "local", "LLM_MAX_STEPS": "6", "RAG_FINAL_TOPK": "3"},
+  "llm_models": ["opencode-go/deepseek-v4.1-flash", "my-model"],
+  "llm_api_key": null,
+  "clear_api_key": false
+}
+```
+В `settings` можно передать любое подмножество ключей `DEFAULTS` (кроме
+`LLM_EXTERNAL_API_KEY`, `LLM_MODELS`). Ответ:
+```json
+{
+  "changed": ["LLM_PROVIDER", "..."],
+  "settings": {...},
+  "restart_worker": {"status": "online", "ok": true, "method": "managed", "...": "..."},
+  "reindex_job": null,
+  "embed_model_changed": false
+}
+```
+Ошибки валидации → 400 с текстом в `detail`.
+
+## Процессы и логи
+
+### `GET /api/processes`
+```json
+{
+  "processes": [
+    {"name": "ai_worker", "title": "AI Worker (очередь инцидентов)", "source": "managed",
+     "status": "online", "pid": 1234, "cpu": null, "memory": null, "restarts": null,
+     "uptime_seconds": 12.3, "error": "", "out_log": "...", "err_log": "..."},
+    {"name": "svc_auth", "source": "pm2", "status": "online", "pid": 4321,
+     "cpu": 1, "memory": 50000000, "restarts": 0, "uptime_seconds": 3600.0,
+     "script": "...", "out_log": "...", "err_log": "..."}
+  ],
+  "llm_provider": "external",
+  "llm_model": "opencode-go/deepseek-v4.1-flash"
+}
+```
+pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-процессы — из
+`ProcessManager.status()`. Если процесс есть в pm2, managed-дубль скрывается.
+
+### `POST /api/processes/{name}/{action}`
+`action` ∈ `start`, `stop`, `restart`. `name` — `ai_worker`, `llama_server`
+или имя зарегистрированного сервиса (иначе 404). Возвращает статус процесса:
+`status`, `pid`, `ok`, `error` и т.п. Для сервисов дополнительно обновляет
+`services.status`, а при успешном `restart` — `last_restart_at` и запись в
+`restart_history` (`reason="web console restart"`).
+
+### `GET /api/logs/{name}?lines=120&stream=out`
+Текст хвоста лога (`text/plain`): `lines` 1..500, `stream` ∈ `out`|`err`.
+Для managed-процесса берётся его `out_log`/`err_log`, для pm2-процесса —
+пути из `pm2 jlist`, иначе `logs/<name>.out.log` / `.err.log`.
+
+## Инструменты агента
+
+### `GET /api/tools`
+Список инструментов:
+```json
+[{
+  "name": "get_recent_logs", "category": "logs",
+  "description": "...",
+  "parameters": {"type": "object", "properties": {...}, "required": ["service_name"]},
+  "enabled": true
+}]
+```
+Для `restart_service` поле `enabled` отражает `ALLOW_RESTART`.
+
+## Служебное (скрыто из схемы)
+
+- `GET /api/services-legacy` — старый упрощённый формат списка сервисов
+  (`id`, `name`, `status`, `last_restart_at`), оставлен для совместимости.
+
+## Коды ошибок
+
+- `400` — невалидные входные данные (пустое имя, неизвестный `logging_type`,
+  зарезервированное имя, ошибка параметров плагина, невалидные настройки);
+- `404` — не найден сервис/инцидент/плагин/задача/процесс;
+- `409` — конфликт: дубликат имени сервиса, уже выполняющаяся задача с тем же
+  `lock_key`;
+- `422` — ошибка валидации Pydantic (тело запроса);
+- `503` — `/ready` при недоступной БД.

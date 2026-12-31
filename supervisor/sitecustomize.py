@@ -1,6 +1,6 @@
 """Внедряется в каждый сервис при старте через PYTHONPATH.
 
-Договорённость проекта (Неделя 1):
+Договорённость проекта:
 
     сервисы пишут PLAIN-TEXT в консоль;
     за структуру отвечает слой супервизора.
@@ -81,8 +81,15 @@ def _service_name() -> str:
     return "unknown"
 
 
-def _guess_level(line: str, stream: str) -> str:
-    """Вывести уровень из текста строки (или дефолт по потоку)."""
+_TIMESTAMP_RE = re.compile(r"^\d{4}[-/]\d{2}[-/]\d{2}")
+
+
+def _guess_level(line: str, stream: str, prev_level: str = "") -> str:
+    """Вывести уровень из текста строки (или дефолт по потоку).
+
+    Строки продолжения (отступы/трейсбек после ERROR) наследуют уровень
+    предыдущей записи потока, если не начинаются с новой метки времени.
+    """
     matches = list(_TOKEN_RE.finditer(line))
     if matches:
         best = min(
@@ -90,6 +97,12 @@ def _guess_level(line: str, stream: str) -> str:
             key=lambda m: (m.start(), _SEVERITY[_LEVEL_MAP[m.group(1).upper()]]),
         )
         return _LEVEL_MAP[best.group(1).upper()]
+    if (
+        stream == "stderr"
+        and prev_level in ("ERROR", "CRITICAL")
+        and (line[:1].isspace() or not _TIMESTAMP_RE.match(line))
+    ):
+        return prev_level
     # нет явного токена: stdout считаем INFO, stderr — WARNING
     return "INFO" if stream == "stdout" else "WARNING"
 
@@ -103,14 +116,21 @@ def _now_iso() -> str:
 # JSON-писатель построчно
 # ---------------------------------------------------------------------------
 class _JsonLineWriter:
-    """Буферизует текст и выдаёт одну JSON-запись на строку в реальный поток."""
+    """Буферизует текст и выдаёт одну JSON-запись на строку в реальный поток.
 
-    def __init__(self, stream, stream_name: str, service: str):
+    Поток ошибок (stderr) разделяется по уровню: WARNING/INFO/DEBUG пишутся
+    в основной out-поток (чтобы err.log не разрастался), а ERROR/CRITICAL —
+    в err-поток. Поле ``stream`` сохраняет исходный поток сервиса.
+    """
+
+    def __init__(self, stream, stream_name: str, service: str, out_stream=None):
         self._stream = stream
+        self._out_stream = out_stream
         self._stream_name = stream_name
         self._service = service
         self._pid = os.getpid()
         self._buf = ""
+        self._last_level = ""
 
     def write(self, data):
         if not isinstance(data, str):
@@ -125,22 +145,33 @@ class _JsonLineWriter:
         line = line.rstrip("\r")
         if not line:
             return
+        level = _guess_level(line, self._stream_name, self._last_level)
+        self._last_level = level
         record = {
             "ts": _now_iso(),
-            "level": _guess_level(line, self._stream_name),
+            "level": level,
             "service": self._service,
             "pid": self._pid,
             "stream": self._stream_name,
             "msg": line,
         }
-        self._stream.write(json.dumps(record, ensure_ascii=False) + "\n")
-        self._stream.flush()
+        target = self._stream
+        if (
+            self._stream_name == "stderr"
+            and level not in ("ERROR", "CRITICAL")
+            and self._out_stream is not None
+        ):
+            target = self._out_stream
+        target.write(json.dumps(record, ensure_ascii=False) + "\n")
+        target.flush()
 
     def flush(self) -> None:
         if self._buf:
             self._emit(self._buf)
             self._buf = ""
         self._stream.flush()
+        if self._out_stream is not None and self._out_stream is not self._stream:
+            self._out_stream.flush()
 
     def __getattr__(self, name):
         # пробрасываем encoding / fileno / isatty / buffer / ... в реальный поток
@@ -196,7 +227,7 @@ def _install() -> None:
     real_err = sys.__stderr__ or sys.stderr
 
     sys.stdout = _JsonLineWriter(real_out, "stdout", service)
-    sys.stderr = _JsonLineWriter(real_err, "stderr", service)
+    sys.stderr = _JsonLineWriter(real_err, "stderr", service, out_stream=real_out)
     sys.excepthook = _excepthook
 
     atexit.register(sys.stdout.flush)

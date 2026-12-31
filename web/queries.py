@@ -1,41 +1,17 @@
-"""Запросы к БД для API, дашборда и отчётов (агрегаты без ИИ)."""
+"""Read-агрегаты для дашборда, отчётов и метрик (без ИИ)."""
 
 from __future__ import annotations
 
-from typing import Optional
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from db.models import AiAnalysis, Incident, RestartHistory, Service
+from db.repositories import ServiceRepository
 
 
 async def list_services(session: AsyncSession) -> list[Service]:
-    return list((await session.scalars(select(Service).order_by(Service.id))).all())
-
-
-async def list_incidents(
-    session: AsyncSession, *, status: Optional[str] = None, limit: int = 50
-) -> list[Incident]:
-    stmt = (
-        select(Incident)
-        .options(selectinload(Incident.service), selectinload(Incident.analyses))
-        .order_by(Incident.id.desc())
-        .limit(max(1, min(int(limit), 200)))
-    )
-    if status:
-        stmt = stmt.where(Incident.status == status)
-    return list((await session.scalars(stmt)).all())
-
-
-async def get_incident(session: AsyncSession, incident_id: int) -> Optional[Incident]:
-    stmt = (
-        select(Incident)
-        .options(selectinload(Incident.service), selectinload(Incident.analyses))
-        .where(Incident.id == incident_id)
-    )
-    return await session.scalar(stmt)
+    """Совместимый фасад: список сервисов через репозиторий."""
+    return await ServiceRepository(session).list()
 
 
 async def db_stats(session: AsyncSession) -> dict:
@@ -61,47 +37,54 @@ async def db_stats(session: AsyncSession) -> dict:
 
 
 async def service_reports(session: AsyncSession) -> list[dict]:
-    """Отчёт по каждому сервису — чистые агрегаты по БД, без ИИ."""
+    """Отчёт по каждому сервису — агрегаты по БД, без ИИ (без N+1 запросов)."""
     services = await list_services(session)
+
+    inc_rows = (
+        await session.execute(
+            select(Incident.service_id, Incident.status, func.count(Incident.id))
+            .group_by(Incident.service_id, Incident.status)
+        )
+    ).all()
+    inc_map: dict[int, dict[str, int]] = {}
+    for service_id, status, count in inc_rows:
+        inc_map.setdefault(int(service_id), {})[str(status)] = int(count)
+
+    token_rows = (
+        await session.execute(
+            select(
+                Incident.service_id,
+                func.coalesce(func.sum(AiAnalysis.tokens_used), 0),
+            )
+            .join(AiAnalysis, AiAnalysis.incident_id == Incident.id)
+            .group_by(Incident.service_id)
+        )
+    ).all()
+    tokens_map = {int(service_id): int(tokens or 0) for service_id, tokens in token_rows}
+
+    restart_rows = (
+        await session.execute(
+            select(RestartHistory.service_id, func.count(RestartHistory.id))
+            .group_by(RestartHistory.service_id)
+        )
+    ).all()
+    restarts_map = {int(service_id): int(count or 0) for service_id, count in restart_rows}
+
     rows: list[dict] = []
     for svc in services:
-        inc_total = await session.scalar(
-            select(func.count(Incident.id)).where(Incident.service_id == svc.id)
-        ) or 0
-        inc_done = await session.scalar(
-            select(func.count(Incident.id)).where(
-                Incident.service_id == svc.id, Incident.status == "done"
-            )
-        ) or 0
-        inc_failed = await session.scalar(
-            select(func.count(Incident.id)).where(
-                Incident.service_id == svc.id, Incident.status == "failed"
-            )
-        ) or 0
-        inc_open = await session.scalar(
-            select(func.count(Incident.id)).where(
-                Incident.service_id == svc.id, Incident.status.in_(("pending", "analyzing"))
-            )
-        ) or 0
-        tokens = await session.scalar(
-            select(func.coalesce(func.sum(AiAnalysis.tokens_used), 0))
-            .join(Incident, AiAnalysis.incident_id == Incident.id)
-            .where(Incident.service_id == svc.id)
-        ) or 0
-        restarts = await session.scalar(
-            select(func.count(RestartHistory.id)).where(RestartHistory.service_id == svc.id)
-        ) or 0
+        by_status = inc_map.get(int(svc.id), {})
+        total = sum(by_status.values())
         rows.append(
             {
                 "service": svc.name,
                 "status": svc.status,
                 "last_restart_at": svc.last_restart_at,
-                "incidents_total": int(inc_total),
-                "incidents_done": int(inc_done),
-                "incidents_failed": int(inc_failed),
-                "incidents_open": int(inc_open),
-                "restarts": int(restarts),
-                "tokens_used": int(tokens),
+                "incidents_total": total,
+                "incidents_done": by_status.get("done", 0),
+                "incidents_failed": by_status.get("failed", 0),
+                "incidents_open": by_status.get("pending", 0) + by_status.get("analyzing", 0),
+                "restarts": restarts_map.get(int(svc.id), 0),
+                "tokens_used": tokens_map.get(int(svc.id), 0),
             }
         )
     return rows

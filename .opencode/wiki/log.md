@@ -75,3 +75,124 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - Гоча: bat в чистом ASCII (cmd ломается на UTF-8 кириллице); `pm2` — это `pm2.cmd`, внутри .bat звать только `call pm2 ...`, иначе батч прерывается.
 - Проверено: stop (порты закрыты, pm2 stopped) → start (всё online, /ready db+llm) → restart.
 
+## [2026-12-28] feat | v0.5: единая веб-консоль, плагины, сбор логов из кода, внешняя LLM
+- `run.py` — единая точка запуска (uvicorn + lifespan: init_db, автозапуск AI Worker и llama-server при local); `runtime/process_manager.py` (managed-процессы, pm2 jlist с кэшем 2 с, хвост логов).
+- `app_config.py` — `.env` + умолчания (`LLM_PROVIDER=external|local`, `LLM_EXTERNAL_*`, `LLM_*`, `RAG_*`); ключ внешней LLM из `~/.opencode-token` или `.env`; `GET/PUT /api/settings` без утечки ключа; при сохранении — перезапуск воркера и авто-переиндексация при смене модели эмбеддингов.
+- Внешняя LLM OpenCode Go: `https://opencode.ai/inference/openai/v1`, модель `opencode-go/deepseek-v4.1-flash`, заголовки `x-opencode-session`/`User-Agent`; проверено tool calling через `ai.llm.LlmClient`.
+- `db.models.Service`: `source_path`, `logging_type`; миграция `0002_service_source`; `init_db` досоздаёт колонки; CRUD `/api/services`.
+- `logscan/`: AST-парсеры `python_logging` (logging/logger/self.logger, литералы/f-string/%/format), `sitecustomize` (print/write/SCENARIOS), `custom`; запись `knowledge/<service>/<service>_logs.md` + `manual.md`; чанкинг рекурсивный. Проверка: sAuth — 51 файл, 68 шаблонов, 15 динамических пропущено; svc_auth — 8 шаблонов.
+- `plugins/`: автоподключение классов `Plugin`; встроенные `collect_logs`, `rag_index`, `rag_search`, `rag_eval`, `llm_check`; `web/jobs.py` (прогресс, блокировки, 409 при дубле); `rag_index` перезапускает AI Worker; `rag/cache.py` перечитывает индекс по mtime.
+- `ai/tools.py` переведён на ООП (`AgentTool`, `TOOL_CLASSES`), каталог на `/tools` и `GET /api/tools`.
+- UI: `/` в стиле pm2 monit + CRUD сервисов + кнопки сбора/переиндексации; `/plugins`, `/settings` (список и редактирование названий моделей, ключ), `/tools`.
+- Проверено: compileall; TestClient (страницы/API CRUD/сбор логов 202→409→done/настройки/удаление); RAG build/load/search с fake-embedder; внешний LLM chat+tools.
+- Реальный прогон: `.venv` (Python 3.9 x64, `uv pip install -r requirements.txt` — torch 2.8.0 CPU);
+  `scripts/rag_index.py` — 30 чанков; `rag_eval.py` — гибрид hit@1=0.86/MRR=0.92, +реранкинг hit@1=0.95/MRR=0.98.
+  Модели e5-small и mmarco закэшированы в `~/.cache/huggingface`.
+- Создана: entities/web-console; обновлены index, README, AGENTS.
+
+## [2026-12-28] feat | Запуск сервисов из веб-консоли
+- `services.start_command` (необязательная строка) + `services.autostart` (bool); миграция `0003_service_process`; `init_db` досоздаёт колонки.
+- `runtime/process_manager.py`: `build_service_process` (явная команда → иначе `python main.py`/`app.py`/`__main__.py`/`run.py` в каталоге или `python <file>.py`; cwd — каталог исходников; env `PYTHONPATH=supervisor`, `SERVICE_NAME`, `PROJECT_ROOT`; логи `logs/<service>.out.log|err.log`), `register_service`/`unregister_service`/`sync_services`, общие start/stop/restart; ошибка запуска (нет пути/entrypoint) → статус `errored` с текстом.
+- `web/app.py`: lifespan синхронизирует сервисы из БД и автозапускает `autostart`; CRUD сервисов регистрирует/снимает процессы; `POST /api/processes/{name}/{action}` работает для сервисов, обновляет `Service.status`/`last_restart_at` и пишет `RestartHistory` при рестарте; зарезервированы `ai_worker`/`llama_server`.
+- UI: в модалке сервиса поля «Команда запуска» и «Автозапуск»; в таблице сервисов и процессов кнопки ▶/■/↻, показ ошибки процесса; логи сервисов — JSONL через sitecustomize.
+- Проверено TestClient: создание сервиса с main.py → start (online, JSONL-логи) → restart → stop → удаление останавливает процесс; сервис без пути → errored с сообщением; зарезервированное имя → 400.
+
+## [2026-12-28] fix | UI: прокрутка результатов плагинов, названия пресетов, тестовый инцидент из сервиса
+- `/plugins` и `/settings`: блок результата задачи перерисовывается только при изменении сигнатуры задачи (иначе прокрутка `.result-json` сбрасывалась наверх каждые 0.9 с).
+- `ai/presets.py`: добавлен `PRESET_TITLES` (русские названия сценариев), дашборд показывает их вместо машинных ключей.
+- Тестовый инцидент: `GET /api/services/{id}/incident-suggestions` — подсказки по сервису из БД (встроенные пресеты + ERROR/WARNING/… шаблоны из `knowledge/<service>/*_logs.md`, fallback). На дашборде выбор сервиса → подсказка → редактируемая сводка → «Создать (в очередь)»; ошибки API показываются toast'ом.
+- Проверено TestClient: sAuth без индекса даёт 8 подсказок из sAuth_logs.md, инцидент создаётся 201 pending; сервис без знаний получает fallback.
+
+## [2026-12-28] docs | Создан каталог docs/
+- `docs/README.md` (оглавление) + 10 страниц: архитектура и поток данных, быстрый старт, веб-консоль, сервисы/логи/`logscan`, RAG, AI Worker/агент/LLM, плагины, настройки `.env`, справочник REST API, эксплуатация и диагностика.
+- Ссылки добавлены в корневой README.md и AGENTS.md.
+
+## [2026-12-28] fix | Осиротевшие ai_worker и блокировка app.db / логов
+- Причина: при аварийном закрытии консоли веба managed-процессы не завершались (Windows не убивает дочерние процессы), накопилось 5 пар `ai_worker`; они держали `data/app.db` и `logs/ai_worker.out.log`.
+- `runtime/process_manager.py`: Windows Job Object с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (все ManagedProcess привязываются при старте; при смерти веба ОС убивает их), а `ManagedProcess.stop()` на Windows использует `taskkill /PID <pid> /T /F` (завершает и дочерний процесс venv-лаунчера).
+- Проверено: остановка managed-процесса убивает дерево; при `os._exit(0)` родителя дочерний процесс умирает (Job Object). Осиротевшие процессы на машине остановлены, файлы свободны.
+- Документация: раздел в docs/10-operations-and-troubleshooting.md, заметка в docs/01-architecture.md.
+
+## [2026-12-29] feat | Безопасность контура, валидация, атомарная очередь, async LLM
+- `app_validation.py`: `APP_TOKEN` (Bearer/Basic/X-API-Token/HttpOnly cookie `/login`, `/logout`), проверка `Host` (loopback + `APP_ALLOWED_HOSTS` + testserver) и `Origin`/`Sec-Fetch-Site` для небезопасных методов; `run.py` отказывается стартовать на не-loopback без токена; `audit_log.py` → `data/audit.jsonl` (вход, настройки, CRUD сервисов, процессы).
+- Настройки: `LLM_EXTERNAL_BASE_URL`/`APP_TOKEN`/`APP_ALLOWED_HOSTS` нельзя менять через API (убирается из UI, 400 при изменении), секреты не отдаются в GET; подтверждение опасных путей в UI; добавлены новые параметры агента/воркера.
+- Валидация: `Service.name` и `/api/logs/{name}` по regex, `safe_log_path` с `resolve()`/`relative_to(logs)`; `_read_logs` проверяет сервис в БД, читает хвост через `deque(maxlen=2000)` и режет длину сообщений.
+- Очередь: миграция `0004_incident_lease` (`incidents.claimed_by/claimed_at/attempts/next_retry_at/last_error`, `ai_analyses.steps/error`); атомарный CAS-claim, heartbeat, requeue stale, retry с backoff, честные статусы (`finished=False`/нет ROOT CAUSE → failed), `incident_id` в `restart_history`, allowlist `ALLOW_RESTART_SERVICES`.
+- LLM: `AsyncOpenAI`, `max_retries=0`, ретраи только 408/409/425/429/5xx/таймауты, `LlmClientError` для 4xx без breaker, потокобезопасный breaker с half-open, общий клиент на процесс воркера, таймаут цикла, бюджет контекста, `max_tokens`, ротация/редакция `ai_requests.jsonl`, TTL-кэш `probe_llm` (метрики без сети).
+- Прочее: `_run_pm2` без shell, `PRAGMA foreign_keys=ON`, `service_reports` без N+1, `manager.refresh_llm_process()`, docs/AGENTS/README обновлены.
+- Проверено смоук-тестами: claim/requeue/retry/успех/невалидный отчёт, auth+Host/Origin/login/logout, path traversal, защищённые настройки, аудит, async chat с внешней LLM, `run.py --host 0.0.0.0` без токена → код 2.
+
+## [2026-12-29] feat | UI: провайдеры LLM, знания из инцидентов, бренд МС
+- Настройки: блок «LLM — провайдер» объединён с блоками провайдеров; при выборе показываются только его поля; добавлен провайдер `deepseek` (DeepSeek API: `LLM_DEEPSEEK_BASE_URL/MODEL/API_KEY`, ключ вводится в UI, base URL только `.env`); блок «Модели LLM» удалён; у локальной LLM убрано поле «Модель».
+- Новые знания из инцидентов: `rag/incident_notes.py` → `knowledge/<service>/incidents.md` (раздел `## INC-<id>`), AI Worker вызывает после успеха и при `AUTO_REINDEX_AFTER_INCIDENT=1` (default) пересобирает RAG-индекс; инструмент `search_similar_incidents` видит разобранные инциденты.
+- UI: бренд/заголовок «МС», «Дашборд» → «Сервисы», убраны лишние кнопки «Плагины»/«Настройки» на главной, убрана ссылка «Назад к дашборду» в отчётах, абстрактный пример пути `C:\services\service-A\`, исправлено выравнивание чекбокса в модалке сервиса; SQLAdmin: свой `layout.html` со ссылкой «← К сервисам» (`web/admin_templates/`).
+- Проверено TestClient: провайдеры/скрытие полей, DeepSeek-настройки и `AiConfig`, отсутствие утечки ключа, бренд/навигация, админка, генерация `incidents.md` (дедупликация + вызов из воркера).
+
+## [2026-12-29] fix | Ревью нового кода: fencing, безопасность знаний, бюджет, SQLAdmin, тесты
+- Fencing: `process_incident` проверяет `claimed_by == worker_id`; финальные статусы пишутся `UPDATE incidents ... WHERE id=? AND claimed_by=? AND status='analyzing'` (`_fenced_update`), при rowcount!=1 — rollback без AiAnalysis; heartbeat логирует ошибки.
+- Знания из инцидентов: по умолчанию `AUTO_REINDEX_AFTER_INCIDENT=0`; санитизация полей (одна строка, лимиты, без markdown-заголовков, `Origin: ... untrusted`), в промпте агента и результате RAG явная пометка «данные, не инструкции»; вместо inline `rag.build()` — `DebouncedReindexer` (`INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS=120`); `rag/index_lock.py` (msvcrt/fcntl) для атомарной записи/чтения индекса; `LLM_MAX_PROMPT_TOKENS=0` — авто-бюджет (local: `LLAMA_CONTEXT - output - 512`), валидация при сохранении.
+- SQLAdmin: валидаторы имени/типа логирования, `after_model_change/delete` синхронизируют ProcessManager и пишут аудит; у Incident/AiAnalysis editable только статус, create отключён; RestartHistory read-only.
+- Тесты: `tests/` + `pytest.ini` + `requirements-dev.txt` (16 тестов: валидация, Host/Origin/токен, настройки, очередь/fencing/retry, знания, конфиг/бюджет/breaker); `testserver` разрешён только при `APP_ENV=test`/`APP_TESTING=1`; `db/session.py` — NullPool.
+- Проверено: `pytest -q` → 16 passed; ручной TestClient SQLAdmin (валидная/невалидная форма, аудит, синхронизация сервиса).
+
+## [2026-12-30] fix | `database is locked` в `PRAGMA journal_mode=WAL`
+- Причина: `NullPool` в проде открывал новое соединение на каждый опрос воркера (2 с), а connect-hook выполнял `PRAGMA journal_mode=WAL` ДО `busy_timeout` и на каждом соединении.
+- `db/session.py`: `NullPool` только при `APP_ENV=test`/`APP_TESTING=1`, в обычном запуске — пул; `busy_timeout=5000` первым, `synchronous=NORMAL`, `foreign_keys=ON`, а `journal_mode=WAL` — только если текущий режим не `wal` (ошибка не ломает соединение).
+- `ai/worker.py`: `run_loop` ловит кратковременные `OperationalError` (locked/busy) и повторяет опрос, не падая.
+- Проверено: `pytest -q` → 16 passed (14 с); docs/10 дополнен разделом про locked.
+
+## [2026-12-31] refactor | Фундамент + декомпозиция web/app.py (этапы 1–2)
+- `settings/`: единая схема настроек `schema.py` (SettingSpec, группы/поля UI, DEFAULTS, INT/FLOAT/BOOL/PROTECTED/SKIP/SECRET ключи, INDEX_AFFECTING_KEYS, `coerce_setting_value`, `normalize_updates`, `validate_context_budget`, `build_settings_groups`) и `store.py` (`SettingsStore`: окружение → умолчания → `.env`, атомарная запись). `app_config.py` оставлен совместимым фасадом (ENV_PATH, get_setting, env_flag, save_settings, read_api_key, saved_models).
+- `domain/errors.py` (ValidationError/NotFoundError/ConflictError/DomainError) + `web/errors.py` (маппинг в 400/404/409/500, контракт `detail` сохранён); `SettingsValidationError` наследует доменный ValidationError.
+- `application/`: `ServiceCatalog`, `IncidentService`, `ProcessService`, `SettingsService`, `PluginRunner`, `ToolCatalog`, `knowledge.py`, `plugin_context.py`, `jobs.py` (JobManager переехал из `web/jobs.py`, оставлен реэкспорт).
+- `db/repositories/`: `ServiceRepository` (выборки, каскадное удаление, синхронизация статуса/истории рестартов), `IncidentRepository` (списки/создание).
+- `web/`: `app.py` — тонкая обёртка (14 строк), `factory.py` (create_app + lifespan + middleware + роутеры), `container.py` (AppContainer/build_container), `deps.py` (DI), `security.py`, `schemas.py`, `serializers.py`, `templating.py`, `routers/` (auth, monitoring, services, incidents, processes, plugins, settings, tools, pages); `web/queries.py` — только read-агрегаты.
+- Исправлен латентный баг аудита: `log_audit(action, /, **fields)` — позиционный `action`, чтобы поле `action` в `process.action` не конфликтовало с сигнатурой (теперь пишется `operation`).
+- Тесты: +`test_settings_schema.py`, `test_settings_service.py`, `test_service_catalog.py`, `test_app_factory.py`, `test_services_api.py`; `pytest -q` → 49 passed.
+
+## [2026-12-31] refactor | Runtime: ProcessSupervisor, бэкенды, State, реконсиляция статусов
+- `runtime/` разделён по ответственностям: `supervisor.py` (`ProcessSupervisor` — политика, autostart, особые сценарии `ai_worker`/`llama_server`, сводный статус, `service_statuses()`), `process.py` (`ManagedProcess`, `build_service_process`, `split_command`), `lifecycle.py` (`ProcessState`, таблица переходов, `resolve_state`), `backends/` (`ProcessBackend`, `ManagedProcessBackend`, `Pm2Backend` с кэшем `jlist` и действиями), `platform/windows.py` (Job Object, `taskkill /T /F`, `CREATE_NO_WINDOW`), `logs.py` (`read_log_tail`).
+- `runtime/process_manager.py` — совместимый фасад: `ProcessManager = ProcessSupervisor`, реэкспорт `get_process_manager`, `pm2_processes`, `read_log_tail`, `ManagedProcess`, `build_service_process`; `runtime/__init__.py` дополнен `ProcessSupervisor`/`ManagedProcess`/`build_service_process`.
+- `ManagedProcess` ведёт явное состояние (`ProcessState`), переходы STARTING/ONLINE/STOPPING/STOPPED/ERRORED проверяются таблицей; `status()` по-прежнему определяет падение по коду выхода.
+- Реконсиляция с БД: `ServiceRepository.sync_statuses(statuses)` обновляет только изменившиеся `Service.status`; `application/status_reconciler.py` (фоновая задача каждые 5 с, запускается в lifespan `web/factory.py`) + реконсиляция в `ProcessService.list_processes()` при опросе дашборда; `ProcessSupervisor.service_statuses()` учитывает и pm2-процессы.
+- Тесты: +`test_runtime.py` (state machine, реальный запуск/остановка/падение managed-процесса, сборка команды, супервизор с фейковым pm2, реконсиляция статусов в БД, хвост логов); `pytest -q` → 58 passed.
+
+## [2026-12-31] refactor | Данные и AI: очередь инцидентов, IncidentProcessor, typed settings
+- `db/repositories/incidents.py`: очередь AI Worker перенесена из `ai/worker.py` — `claim_next` (CAS), `requeue_stale`, `fenced_update`, `heartbeat`, `get_claimed`, `save_analysis`, а также запросы для инструментов (`latest_for_service`, `restart_history_for_service`); `ServiceRepository.record_restart` и `sync_statuses`.
+- `application/incident_queue.py` (`IncidentQueue` — сессия на операцию), `application/incident_processor.py` (`IncidentProcessor` + `WORKER_ID` + совместимая `process_incident`), `application/debounced_reindexer.py` (`DebouncedReindexer`, `rebuild_rag_index`), `application/worker_runner.py` (`run_once`/`run_loop`), `application/knowledge.py` (`save_incident_knowledge`).
+- `ai/worker.py` разгружен до CLI-точки входа (argparse, Sentry, вызов run_once/run_loop) и совместимых реэкспортов для тестов/скриптов.
+- `ai/tools.py` больше не содержит SQL: использует `ServiceRepository`/`IncidentRepository`, `ALLOW_RESTART_SERVICES` читает через `SettingsStore`.
+- Типизированный доступ к настройкам: `SettingsStore.get_int/get_float/get_bool`; `ai/config.py`, `rag/config.py`, `ai/llm.py`, `runtime/supervisor.py` переведены на `SettingsStore` (runtime принимает store в конструктор для DI); `get_setting/env_flag` остаются совместимым фасадом `app_config`.
+- Тесты: +`test_incident_queue.py`, `test_tools_repository.py`, +typed-getters в `test_settings_schema.py`; `pytest -q` → 61 passed.
+
+## [2026-12-31] refactor | LLM-слой по модулям, infra-env в settings/env, SentryConfig
+- `ai/llm.py` превращён в пакет `ai/llm/`: `types.py` (ChatResult/ChatModel/исключения), `breaker.py` (`CircuitBreaker`, alias `_CircuitBreaker`), `probe.py` (`build_headers`, `probe_llm`, `cached_llm_status`), `journal.py` (`LlmRequestJournal`: JSONL, редакция ключа, ротация), `client.py` (`LlmClient`: AsyncOpenAI, ретраи, breaker, внедряемый journal); `__init__.py` — совместимый фасад со всеми прежними именами.
+- `settings/env.py`: хелперы служебных env (`get_env`, `env_truthy`, `is_testing_mode`) — для `DB_PATH`, `APP_ENV`/`APP_TESTING`, `SENTRY_*`; на них переведены `db/session.py`, `app_validation.py`, `alembic/env.py`, `ai/config.py` (DEEPSEEK_API_KEY fallback).
+- `observability/config.py`: `SentryConfig` (`from_env`, `enabled`); `init_sentry(service, config=None)` и `sentry_enabled(config=None)` используют конфиг (DI для тестов).
+- `web/security.py`, `run.py` читают `APP_TOKEN` через `SettingsStore` (без `get_setting`); оставшиеся `os.environ` — только инфраструктурные (PYTHONPATH, COMSPEC, протокол sitecustomize).
+- Тесты: +`test_llm_and_env.py` (экспорт и классификация ошибок, журнал/ротация/редакция, env-хелперы, allowed hosts, SentryConfig); `pytest -q` → 66 passed.
+
+## [2026-12-31] feat | Авто-инциденты, health-check, Telegram, расширения, Docker/EXE, i18n
+- Авто-инциденты: `StatusReconciler` при переходе online→errored создаёт pending-инцидент (cooldown `AUTO_INCIDENT_COOLDOWN`) и уведомляет Telegram; `ServiceHealthMonitor` опрашивает `health_url` внешних сервисов (`mode=external`), после `SERVICE_HEALTH_FAILURES` неудач → `offline` + инцидент, при восстановлении → `online`.
+- Внешние сервисы: `services.mode` (`managed|external`), `services.health_url`; миграция `0005_service_mode_health` + `_ensure_columns`; `ServiceCatalog` валидирует режим/URL, не регистрирует external в ProcessManager; `ProcessService` запрещает действия над external; UI-форма сервиса содержит режим и health URL.
+- Telegram (`application/notifications.py`): `TELEGRAM_ENABLED/CHAT_ID/BOT_TOKEN` (токен секретный, отдельное поле/очистка как API-ключи), события: инцидент создан/разобран/ошибка, сервис down/up; `POST /api/telegram/test` + кнопка проверки в /settings.
+- Расширения: `ai/tools.py` → пакет `ai/tools/` (один инструмент — один файл, `registry.py` с автопоиском встроенных + внешних каталогов `ai_tools/`/`ai/tools/`/`cwd/ai_tools`), `plugins/` также подхватывает внешние `plugins/` рядом с exe/cwd; `discover_tools(force=True)`/`discover_plugins(force=True)` в lifespan и worker.
+- Пути/сборка: `app_paths.py` (`APP_DIR` рядом с exe / корень проекта, `RESOURCE_DIR`), `ensure_runtime_dirs()`, `.env` создаётся с умолчаниями при старте (`SettingsStore.ensure_file`), `PyInstaller` spec (onefile + icon), `Dockerfile`/`docker-compose.yml`/`.dockerignore`, `scripts/install_tools.py/.ps1`, CI/build/pages workflows, `mkdocs.yml`, `docs/index.md`, `assets/icon.ico` + `web/static/favicon.*`.
+- Логи: `sitecustomize` маршрутизирует WARNING/INFO/DEBUG из stderr в out.log, ERROR/CRITICAL остаются в err.log; трейсбек наследует ERROR; UI логов — кнопка «Копировать», пауза перерисовки при выделении, хвост 200/100 строк с меткой.
+- UI: RU/EN переключатель в шапке (`/lang/{ru|en}` cookie, `web/i18n.py`, `t()`/`tr()`), favicon; заготовки переводов основных страниц.
+- Тесты: +`test_fake_services.py` (WARNING→out.log, crash-логи), `test_monitoring_and_telegram.py` (external/health/авто-инциденты/Telegram/внешние tool+plugin), +i18n/ensure_file/telegram-настройки; `pytest -q` → 75 passed. Восстановлены корневые `knowledge/*.md` под stable golden set; `tests/fake_services/` (3 сервиса).
+
+## [2026-12-31] fix/feat | DeepSeek token, относительные пути, push-клиент, документация, логи
+- DeepSeek: `read_deepseek_api_key()` — приоритет `LLM_DEEPSEEK_API_KEY`/`DEEPSEEK_API_KEY` → `~/.deepseek-token`; `AiConfig` и `/api/settings` используют его; при `LLM_PROVIDER=deepseek` применяются только `LLM_DEEPSEEK_*` (старые `LLM_EXTERNAL_*` не используются).
+- Пути: `resolve_app_path()` (относительные от `APP_DIR`) для RAG-каталогов, `AI_REQUESTS_LOG`, `LOGS_DIR`, `LLAMA_*`; дефолты `RAG_KNOWLEDGE_DIR=knowledge`, `RAG_INDEX_DIR=data/index`; `RagConfig` при недоступном/старом абсолютном пути (PermissionError/нет родителя) откатывается на локальные каталоги (исправлены WinError 5 в RAG eval/search).
+- Инциденты: промежуточные retry больше не создают дубли `ai_analyses` (только финальный failed/done), страница показывает последний отчёт; `POST /api/incidents/{id}/retry` + кнопка «Запустить анализ заново» (сброс failed→pending, очистка старых анализов).
+- Документация: `/documentation` + `/documentation/{file}` (markdown-рендер `docs/`, CSS для код-блоков/таблиц), пункт меню «Документация», favicon.
+- Push-сервисы: режим `mode=push` (`SERVICE_HEARTBEAT_TTL`), `HeartbeatService`, `POST /api/heartbeat` и `/api/services/<name>/heartbeat`; приём логов `POST /api/services/<name>/logs` (`LogIngestService`, ERROR/CRITICAL→err.log, остальное→out.log); единый `manager_client.py` (`ManagerClient.from_env().start()` — heartbeat с threads/memory + stderr→менеджер), тестовый `tests/fake_services/fake_push.py`.
+- Прочее: логи managed-процесса обнуляются при старте (`open("w")`); SQLAdmin sidebar тёмный; `markdown` добавлен в requirements; тесты +`test_push_client.py`, retry/push/logs; `pytest -q` → 82 passed.
+
+## [2026-12-31] feat | Авто-инциденты по err.log (окно 60 с, объединение, фильтр по времени)
+- `application/log_incident_watcher.py`: фоновый watcher читает `logs/<service>.err.log` (JSONL), собирает ERROR/CRITICAL в окно `LOG_INCIDENT_WINDOW_SECONDS` (default 60 с), объединяет строки в один `pending`-инцидент (сводка: счётчик + первые 15 строк) и уведомляет Telegram.
+- Фильтр дублей: перед созданием сравнивает время последней ошибки окна с `created_at` последнего инцидента сервиса; если ошибка старее/равна — инцидент не создаётся (offset файла при этом сохраняется).
+- Настройки `LOG_INCIDENT_ENABLED` (default 1), `LOG_INCIDENT_WINDOW_SECONDS` (default 60); watcher стартует/останавливается в lifespan `web/factory.py`; `pytest -q` → 84 passed.
+- Тесты: `tests/test_log_incident_watcher.py` (объединение окна, фильтр WARNING, stale/fresh по времени, disabled).
+

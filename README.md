@@ -1,5 +1,9 @@
 # manager_services
 
+Скриншот интерфейса (дашборд: процессы, логи, сервисы и инциденты):
+
+![Интерфейс manager_services — дашборд сервисов](assets/services.png)
+
 Учебный проект «менеджер сервисов»: супервизор процессов + сбор логов, поверх
 которого растут RAG и агентный цикл (см. `решение.txt`).
 
@@ -13,7 +17,63 @@
 
 ---
 
-## Запуск и остановка одной командой
+## Документация
+
+Подробное описание работы менеджера сервисов — в каталоге [`docs/`](docs/README.md):
+
+- [Архитектура и поток данных](docs/01-architecture.md)
+- [Быстрый старт](docs/02-quickstart.md)
+- [Веб-консоль](docs/03-web-console.md)
+- [Сервисы, логи и сбор шаблонов](docs/04-services-and-logs.md)
+- [RAG-конвейер](docs/05-rag.md)
+- [AI Worker, агент и LLM](docs/06-ai-worker-and-llm.md)
+- [Плагины](docs/07-plugins.md)
+- [Настройки и `.env`](docs/08-settings.md)
+- [Справочник REST API](docs/09-api-reference.md)
+- [Эксплуатация и диагностика](docs/10-operations-and-troubleshooting.md)
+
+---
+
+## Единая точка запуска (v0.5)
+
+Основной запуск — веб-приложение FastAPI, остальное поднимается вместе с ним
+(AI Worker, при локальном провайдере — `llama-server`) или управляется из
+интерфейса:
+
+```powershell
+# зависимости (один раз); Python 3.9 x64
+uv venv .venv --python C:\Python39x64\python.exe
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+
+# запуск: дашборд http://127.0.0.1:8000/
+.venv\Scripts\python.exe run.py
+```
+
+- **`/` — дашборд в стиле pm2 monit**: статус процессов, CPU/память, рестарты,
+  uptime, живой хвост stdout/stderr по клику; кнопки start/stop/restart для
+  `ai_worker` и `llama_server`; сервисы с путём к исходникам и кнопками сбора логов.
+- **`/plugins`** — плагины из `plugins/` (автоподключение): переиндексация RAG,
+  поиск по индексу, оценка на golden set, проверка LLM, сбор логов из кода.
+  Тяжёлые задачи — в фоне, с прогрессом и защитой от повторного запуска.
+- **`/settings`** — настройки LLM (внешняя OpenCode Go / локальная) и RAG,
+  редактирование названий моделей и API-ключа. Сохраняются в `.env`; при
+  сохранении AI Worker перезапускается, при смене модели эмбеддингов
+  переиндексация запускается автоматически.
+- **`/tools`** — каталог инструментов агента (что есть и для чего).
+- Внешняя LLM по умолчанию: `https://opencode.ai/inference/openai/v1`,
+  модель `opencode-go/deepseek-v4.1-flash`, ключ из `~/.opencode-token`
+  (его можно заменить в `/settings`, записывается в `.env`).
+- **Безопасность**: по умолчанию приложение слушает только loopback. Чтобы
+  включить вход по токену, задайте `APP_TOKEN` в `.env`/окружении (форма
+  `/login` или `Authorization: Bearer`); при `--host` не-loopback без токена
+  запуск запрещён. `Host`/`Origin` проверяются всегда, действия администратора
+  пишутся в `data/audit.jsonl`.
+- Старые `scripts/` и `manager_services.bat` оставлены для совместимости;
+  новый функционал от них не зависит.
+
+---
+
+## Запуск и остановка одной командой (legacy pm2)
 
 В корне проекта — `manager_services.bat`:
 
@@ -264,6 +324,63 @@ python -m alembic upgrade head
 
 Создать инцидент на дашборде (или `POST /api/incidents`) → он в очереди →
 AI Worker разбирает → отчёт появляется на `/incidents/{id}` и в `/reports`.
+
+---
+
+## Расширение v0.5: сервисы, сбор логов из кода, плагины, внешняя LLM
+
+### Сервисы и база знаний по сервисам
+
+- В таблице `services` добавлены `source_path` (путь к файлу/каталогу исходников
+  строкой) и `logging_type` (`python_logging`, `sitecustomize`, `custom`;
+  реестр `logscan.LOG_PARSERS` расширяемый). Миграция — `alembic/versions/0002_service_source.py`;
+  существующая SQLite-БД обновляется автоматически при `init_db()`.
+- Сервис добавляется/редактируется/удаляется на дашборде (кнопка «Добавить сервис»)
+  или через `POST/PATCH/DELETE /api/services`.
+- **Запуск сервиса**: в таблице «Процессы» и в строке сервиса есть кнопки
+  ▶/■/↻ (`POST /api/processes/{name}/{start|stop|restart}`). Команда запуска:
+  поле `start_command` (необязательно); если пусто — для каталога берётся
+  `main.py`/`app.py`/`__main__.py`/`run.py`, для `.py`-файла — запуск через
+  Python веб-окружения. Флаг `autostart` запускает сервис вместе с вебом.
+  Процессы сервисов получают `PYTHONPATH=supervisor`, `SERVICE_NAME`,
+  `PROJECT_ROOT`; логи — `logs/<service>.out.log` / `.err.log` (JSONL).
+- Кнопка **«Собрать логи»** запускает AST-разбор исходников (`logscan/`):
+  - `python_logging` — `logging.*`, `logger.*`, `self.logger.*`, `self._logger.*`,
+    `logging.exception`; литералы, f-строки, `%`- и `.format`-шаблоны, конкатенация;
+    полностью динамические сообщения (`logging.info(tbl_name)`) пропускаются и считаются;
+  - `sitecustomize` — `print`/`stdout`/`stderr` и сценарии `SCENARIOS` демо-сервисов;
+  - `custom` — только ручной файл.
+- Результат: `knowledge/<service>/<service>_logs.md` (перезаписывается) и
+  `knowledge/<service>/manual.md` (создаётся один раз, для ручных заметок).
+  Чанкинг RAG читает `knowledge/` рекурсивно.
+- Кнопка **«Переиндексировать RAG»** пересобирает индекс с прогрессом и
+  автоматически перезапускает AI Worker (managed-процесс или `pm2 restart ai_worker`).
+
+### Плагины (`plugins/`)
+
+Любой модуль `plugins/*.py` с классом-наследником `Plugin` подхватывается
+автоматически (`plugins/__init__.py`) и появляется на `/plugins` и в API:
+`GET /api/plugins`, `POST /api/plugins/{name}/run`, `GET /api/jobs/{id}`.
+Встроенные: `collect_logs`, `rag_index`, `rag_search`, `rag_eval`, `llm_check`.
+
+### Инструменты агента (`ai/tools.py`)
+
+Инструменты переведены на ООП: базовый класс `AgentTool`, наследники в
+`TOOL_CLASSES`, каталог отдаётся на `/tools` и `GET /api/tools`.
+
+### Процессы и настройки
+
+- `runtime/process_manager.py`: управляемые процессы (`ai_worker`, `llama_server`),
+  интеграция с pm2 (`pm2 jlist` для монитора), хвост логов; API `/api/processes`,
+  `/api/logs/{name}`. Веб-приложение автозапускает worker (`AUTOSTART_WORKER=1`),
+  локальную LLM — при `LLM_PROVIDER=local` и `AUTOSTART_LLM=1`.
+- `app_config.py`: `.env` (чтение/запись) + умолчания; `GET/PUT /api/settings`.
+  Ключ внешней LLM: `LLM_EXTERNAL_API_KEY` → иначе `~/.opencode-token`.
+  Модель по умолчанию: `opencode-go/deepseek-v4.1-flash`
+  (шлюз OpenCode Go требует заголовок `x-opencode-session` — добавляется клиентом).
+- RAG-настройки (`RAG_*`) читаются при каждом создании `RagConfig()`;
+  `rag/cache.py` держит загруженный индекс и перечитывает его по mtime.
+- Единая точка запуска — `run.py` (uvicorn + lifespan с автозапуском процессов).
 
 ---
 

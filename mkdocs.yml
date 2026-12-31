@@ -1,0 +1,21 @@
+site_name: manager_services
+site_description: Локальная веб-консоль менеджера сервисов с RAG, AI Worker и наблюдаемостью
+docs_dir: docs
+theme:
+  name: material
+  language: ru
+  features:
+    - navigation.sections
+    - content.code.copy
+nav:
+  - Главная: index.md
+  - Архитектура: 01-architecture.md
+  - Быстрый старт: 02-quickstart.md
+  - Веб-консоль: 03-web-console.md
+  - Сервисы и логи: 04-services-and-logs.md
+  - RAG: 05-rag.md
+  - AI Worker и LLM: 06-ai-worker-and-llm.md
+  - Плагины: 07-plugins.md
+  - Настройки: 08-settings.md
+  - REST API: 09-api-reference.md
+  - Эксплуатация: 10-operations-and-troubleshooting.md

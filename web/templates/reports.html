@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Отчёты — manager_services{% endblock %}
+{% block title %}{{ t('Отчёты') }} — {{ t('МС') }}{% endblock %}
 {% block content %}
-<h1>Отчёты по сервисам <span class="muted" style="font-size:13px">(агрегаты по БД, без ИИ)</span></h1>
+<h1>{{ t('Отчёты по сервисам') }} <span class="muted" style="font-size:13px">{{ t('(агрегаты по БД, без ИИ)') }}</span></h1>
 
 <div class="cards">
-  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">Сервисов</div></div>
-  <div class="card"><div class="num">{{ stats.incidents_by_status.values() | sum }}</div><div class="lbl">Инцидентов всего</div></div>
-  <div class="card"><div class="num">{{ stats.restarts_total }}</div><div class="lbl">Перезапусков</div></div>
-  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">Токенов LLM</div></div>
+  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">{{ t('Сервисов') }}</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.values() | sum }}</div><div class="lbl">{{ t('Инцидентов всего') }}</div></div>
+  <div class="card"><div class="num">{{ stats.restarts_total }}</div><div class="lbl">{{ t('Перезапусков') }}</div></div>
+  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">{{ t('Токенов LLM') }}</div></div>
 </div>
 
 <table>
   <thead>
-    <tr><th>Сервис</th><th>Статус</th><th>Инцидентов</th><th>done</th><th>failed</th><th>в работе</th><th>Рестартов</th><th>Токенов</th></tr>
+    <tr><th>{{ t('Сервис') }}</th><th>{{ t('Статус') }}</th><th>{{ t('Инцидентов') }}</th><th>done</th><th>failed</th><th>{{ t('в работе') }}</th><th>{{ t('Рестартов') }}</th><th>{{ t('Токенов') }}</th></tr>
   </thead>
   <tbody>
   {% for r in rows %}
@@ -30,5 +30,4 @@
   </tbody>
 </table>
 
-<p><a href="/">← Назад к дашборду</a></p>
 {% endblock %}

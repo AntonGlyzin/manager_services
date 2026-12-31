@@ -1,0 +1,27 @@
+# Все скрытые файлы и папки, начинающиеся с точки (включая .env, .git, .vscode, .cache и т.д.)
+.*
+.*/
+
+# Папки и файлы кэширования (если не начинаются с точки)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+cache/
+tmp/
+temp/
+*.cache
+*.tmp
+
+# Секреты, ключи и сертификаты
+*secret*
+*credential*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.jks
+id_rsa*
+id_ed25519*

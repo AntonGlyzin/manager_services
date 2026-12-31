@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -13,10 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from db.models import Base  # noqa: E402
+from settings.env import get_env  # noqa: E402
 
 config = context.config
 
-DB_PATH = os.environ.get("DB_PATH", str(ROOT / "data" / "app.db"))
+DB_PATH = get_env("DB_PATH", str(ROOT / "data" / "app.db"))
 config.set_main_option("sqlalchemy.url", f"sqlite:///{DB_PATH}")
 
 target_metadata = Base.metadata

@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
 from .config import RagConfig
+
+ProgressCallback = Callable[[int, str], None]
 
 
 class Embedder:
@@ -30,14 +32,37 @@ class Embedder:
             return [f"{prefix}: {t}" for t in texts]
         return list(texts)
 
-    def embed_passages(self, texts: Sequence[str]) -> np.ndarray:
-        """Векторы для документов корпуса (префикс ``passage:``)."""
-        return self.model.encode(
-            self._prefixed(texts, "passage"),
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        ).astype("float32")
+    def embed_passages(
+        self,
+        texts: Sequence[str],
+        *,
+        batch_size: int = 32,
+        progress: Optional[ProgressCallback] = None,
+    ) -> np.ndarray:
+        """Векторы для документов корпуса (префикс ``passage:``).
+
+        Кодируем батчами, чтобы можно было показывать прогресс индексации.
+        """
+        items = self._prefixed(texts, "passage")
+        if not items:
+            return np.zeros((0, 0), dtype="float32")
+        parts = []
+        total = len(items)
+        step = max(1, int(batch_size))
+        for start in range(0, total, step):
+            chunk = items[start:start + step]
+            parts.append(
+                self.model.encode(
+                    chunk,
+                    normalize_embeddings=True,
+                    convert_to_numpy=True,
+                    show_progress_bar=False,
+                ).astype("float32")
+            )
+            if progress is not None:
+                done = min(start + len(chunk), total)
+                progress(done, total)
+        return np.vstack(parts).astype("float32")
 
     def embed_query(self, text: str) -> np.ndarray:
         """Вектор для поискового запроса (префикс ``query:``)."""

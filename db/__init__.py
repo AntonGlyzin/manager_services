@@ -1,4 +1,4 @@
-"""Слой данных: SQLite + SQLAlchemy 2.0 (async) + aiosqlite (Неделя 3)."""
+"""Слой данных: SQLite + SQLAlchemy 2.0 (async) + aiosqlite."""
 
 from .models import AiAnalysis, Base, Incident, RestartHistory, Service
 from .session import SessionLocal, engine, init_db

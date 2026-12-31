@@ -1,4 +1,4 @@
-"""Наблюдаемость: интеграции Sentry и Prometheus (п.5 решения).
+"""Наблюдаемость: интеграции Sentry и Prometheus.
 
 - **Sentry** — структурированные ошибки, стек вызовов, привязка к релизу и
   окружению. Включается переменной ``SENTRY_DSN``; без неё — no-op.
@@ -9,18 +9,23 @@
 from __future__ import annotations
 
 import logging
-import os
+from typing import Optional
+
+from .config import SentryConfig
 
 DEFAULT_RELEASE = "manager_services@0.4.0"
 _initialized = False
 
 
-def sentry_enabled() -> bool:
-    """Включён ли Sentry (задан ли SENTRY_DSN)."""
-    return bool(os.environ.get("SENTRY_DSN", "").strip())
+def sentry_enabled(config: Optional[SentryConfig] = None) -> bool:
+    """Включён ли Sentry (задан ли ``SENTRY_DSN``)."""
+    cfg = config if config is not None else SentryConfig.from_env()
+    return cfg.enabled
 
 
-def init_sentry(service: str = "web") -> bool:
+def init_sentry(
+    service: str = "web", config: Optional[SentryConfig] = None
+) -> bool:
     """Инициализировать Sentry SDK, если задан ``SENTRY_DSN``.
 
     Минимальная интеграция: DSN, окружение, релиз, тег ``service``.
@@ -30,8 +35,8 @@ def init_sentry(service: str = "web") -> bool:
     global _initialized
     if _initialized:
         return True
-    dsn = os.environ.get("SENTRY_DSN", "").strip()
-    if not dsn:
+    cfg = config if config is not None else SentryConfig.from_env()
+    if not cfg.dsn:
         return False
     try:
         import sentry_sdk
@@ -50,10 +55,10 @@ def init_sentry(service: str = "web") -> bool:
             pass
 
     sentry_sdk.init(
-        dsn=dsn,
-        environment=os.environ.get("SENTRY_ENVIRONMENT", "local"),
-        release=os.environ.get("SENTRY_RELEASE", DEFAULT_RELEASE),
-        traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0")),
+        dsn=cfg.dsn,
+        environment=cfg.environment,
+        release=cfg.release,
+        traces_sample_rate=cfg.traces_sample_rate,
         integrations=integrations,
     )
     sentry_sdk.set_tag("service", service)
@@ -83,3 +88,13 @@ def capture_message(message: str, level: str = "info") -> None:
         sentry_sdk.capture_message(message, level=level)
     except Exception:  # noqa: BLE001
         pass
+
+
+__all__ = [
+    "DEFAULT_RELEASE",
+    "SentryConfig",
+    "capture_exception",
+    "capture_message",
+    "init_sentry",
+    "sentry_enabled",
+]

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Инструменты ИИ — МС') }}{% endblock %}
+{% block content %}
+<h1>{{ t('Инструменты агента') }}</h1>
+<p class="muted">
+  {{ t('Инструменты — классы-наследники ') }}<span class="mono">AgentTool</span>{{ t(' из ') }}
+  <span class="mono">ai/tools/</span>{{ t('. Модель не выполняет код: она просит вызвать инструмент по имени, а Python исполняет его по whitelist. Новый инструмент добавляется классом в ') }}
+  <span class="mono">ai/tools/</span>{{ t(' (один инструмент — один файл; встроенные и внешние каталоги рядом с exe) и он появится здесь.') }}
+</p>
+
+{% for tool in tools %}
+<div class="panel">
+  <div class="toolbar" style="margin-top:0; margin-bottom:6px">
+    <h3 style="margin:0" class="mono">{{ tool.name }}</h3>
+    <span class="pill">{{ tool.category }}</span>
+    {% if tool.enabled %}
+      <span class="badge b-done">{{ t('включён') }}</span>
+    {% else %}
+      <span class="badge b-disabled">{{ t('выключен') }}</span>
+    {% endif %}
+  </div>
+  <p style="margin:4px 0 10px">{{ tool.description }}</p>
+  {% if tool.parameters.properties %}
+  <table>
+    <thead><tr><th>{{ t('Параметр') }}</th><th>{{ t('Тип') }}</th><th>{{ t('Обязательный') }}</th><th>{{ t('Описание') }}</th></tr></thead>
+    <tbody>
+    {% for pname, prop in tool.parameters.properties.items() %}
+      <tr>
+        <td class="mono">{{ pname }}</td>
+        <td class="mono">{{ prop.type or '—' }}{% if prop.enum %} [{{ prop.enum | join(', ') }}]{% endif %}</td>
+        <td>{{ t('да') if pname in (tool.parameters.required or []) else t('нет') }}</td>
+        <td>{{ prop.description or '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="muted small">{{ t('Параметров нет.') }}</div>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% if not allow_restart %}
+<div class="panel dim muted small">
+  {{ t('Инструмент ') }}<span class="mono">restart_service</span>{{ t(' выключен (MVP: ИИ только рекомендует).\n  Включить можно на странице ') }}<a href="/settings">{{ t('Настройки') }}</a>{{ t(' («Разрешить ИИ перезапуск сервисов»)\n  или переменной ') }}<span class="mono">ALLOW_RESTART=1</span>.
+</div>
+{% endif %}
+{% endblock %}

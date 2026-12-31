@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# --- тесты (pytest) ---
+pytest
+pytest-asyncio

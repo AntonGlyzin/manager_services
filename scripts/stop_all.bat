@@ -1,1 +1,0 @@
-powershell -ExecutionPolicy Bypass -File stop_all.ps1

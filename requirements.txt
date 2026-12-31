@@ -13,6 +13,8 @@ numpy                   # матрицы векторов
 
 # --- Неделя 3: AI Worker + агентный цикл ---
 openai                  # клиент OpenAI-совместимого API llama-server (/v1)
+httpx                   # HTTP-клиент для openai/AsyncOpenAI (и TestClient)
+markdown                # рендер документации в /documentation
 sqlalchemy              # ORM 2.0 для слоя данных (SQLite)
 aiosqlite               # асинхронный драйвер SQLite для SQLAlchemy async
 

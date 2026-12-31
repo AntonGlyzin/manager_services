@@ -1,29 +1,100 @@
 {% extends "base.html" %}
-{% block title %}Дашборд — manager_services{% endblock %}
+{% block title %}{{ t('Сервисы') }} — {{ t('МС') }}{% endblock %}
 {% block content %}
-<h1>Дашборд</h1>
+<div class="toolbar" style="justify-content:space-between">
+  <div>
+    <h1 style="margin:0">{{ t('Сервисы') }}</h1>
+    <div class="muted small">
+      LLM: <span class="pill" id="llm-provider">{{ llm_provider }}</span>
+      <span class="mono" id="llm-model">{{ llm_model }}</span>
+      <button type="button" class="small secondary" id="btn-toggle-provider" title="{{ t('Переключить внешняя ↔ локальная и перезапустить AI Worker') }}">
+        {{ t('Переключить на') }} {{ t('локальную' if llm_provider == 'external' else 'внешнюю') }}
+      </button>
+    </div>
+  </div>
+  <div class="btn-group">
+    <button type="button" id="btn-reindex">{{ t('Переиндексировать RAG') }}</button>
+  </div>
+</div>
 
-<div class="cards">
-  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">Сервисов</div></div>
-  <div class="card"><div class="num">{{ stats.incidents_by_status.get('pending', 0) + stats.incidents_by_status.get('analyzing', 0) }}</div><div class="lbl">В очереди / в работе</div></div>
-  <div class="card"><div class="num">{{ stats.incidents_by_status.get('done', 0) }}</div><div class="lbl">Инцидентов done</div></div>
-  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">Токенов LLM</div></div>
+<div class="cards" style="margin-top:14px">
+  <div class="card"><div class="num">{{ stats.services_total }}</div><div class="lbl">{{ t('Сервисов') }}</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.get('pending', 0) + stats.incidents_by_status.get('analyzing', 0) }}</div><div class="lbl">{{ t('В очереди / в работе') }}</div></div>
+  <div class="card"><div class="num">{{ stats.incidents_by_status.get('done', 0) }}</div><div class="lbl">{{ t('Инцидентов done') }}</div></div>
+  <div class="card"><div class="num">{{ stats.tokens_used_total }}</div><div class="lbl">{{ t('Токенов LLM') }}</div></div>
+</div>
+
+<h2>{{ t('Процессы') }} <span class="muted small" style="text-transform:none;font-weight:400">{{ t('(pm2 monit: статус, CPU, память, рестарты; клик по строке — логи)') }}</span></h2>
+<div class="panel" style="padding:0; overflow:hidden">
+  <table class="monit" id="processes-table">
+    <thead>
+      <tr>
+        <th>Процесс</th><th>Статус</th><th class="num-cell">CPU</th><th class="num-cell">Память</th>
+        <th class="num-cell">Рестарты</th><th class="num-cell">Uptime</th><th class="num-cell">PID</th><th>Действия</th>
+      </tr>
+    </thead>
+    <tbody id="processes-body">
+      <tr><td colspan="8" class="muted">Загрузка…</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="panel">
+  <div class="toolbar" style="margin-top:0">
+    <strong>{{ t('Лог процесса') }}:</strong>
+    <span id="log-title" class="mono muted">{{ t('выберите процесс в таблице выше') }}</span>
+    <span class="spacer" style="flex:1"></span>
+    <span id="log-meta" class="small muted"></span>
+    <button type="button" id="btn-copy-logs" class="secondary small">{{ t('Копировать') }}</button>
+    <label class="small muted"><input type="checkbox" id="log-autoscroll" checked> {{ t('автопрокрутка') }}</label>
+  </div>
+  <pre class="logs" id="process-log">—</pre>
+</div>
+
+<h2>Сервисы и база знаний</h2>
+<div class="toolbar">
+  <button type="button" id="btn-add-service" class="success">+ Добавить сервис</button>
+  <span class="muted small">Путь к исходникам — строкой; тип логирования определяет парсер шаблонов</span>
+</div>
+<div class="panel" style="padding:0; overflow:hidden">
+  <table id="services-table">
+    <thead>
+      <tr>
+        <th>#</th><th>Имя</th><th>Путь к исходникам</th><th>Тип логирования</th>
+        <th>Знания (knowledge/)</th><th>Действия</th>
+      </tr>
+    </thead>
+    <tbody id="services-body">
+      {% for s in services %}
+      <tr>
+        <td>{{ s.id }}</td>
+        <td>{{ s.name }}</td>
+        <td class="mono">{{ s.source_path or '—' }}</td>
+        <td>{{ s.logging_type }}</td>
+        <td class="muted">—</td>
+        <td class="muted">…</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Задачи <span class="muted small" style="text-transform:none;font-weight:400">(сбор логов, переиндексация, плагины)</span></h2>
+<div class="panel" id="jobs-panel">
+  <div class="muted small">Активных задач нет.</div>
 </div>
 
 <h2>Инциденты</h2>
-
 <div class="toolbar">
-  <span class="muted">Создать тестовый инцидент:</span>
-  <select id="preset">
-    {% for key, pair in presets.items() %}
-    <option value="{{ pair[0] }}||{{ pair[1] }}">{{ key }} — {{ pair[0] }}</option>
-    {% endfor %}
+  <span class="muted">Создать тестовый инцидент из сервиса:</span>
+  <select id="incident-service" title="Сервис из таблицы services">
+    <option value="">— нет сервисов —</option>
   </select>
+  <select id="incident-suggestion" style="max-width:460px" title="Готовая сводка из шаблонов логов сервиса"></select>
   <button type="button" onclick="createIncident()">Создать (в очередь)</button>
-  <button type="button" onclick="location.reload()" style="background:#334155;border-color:#334155;color:#e2e8f0">Обновить</button>
-  <span class="muted">автообновление каждые 15 с</span>
 </div>
-
+<textarea id="incident-summary" rows="2" style="width:100%;margin-bottom:12px"
+          placeholder="Сводка инцидента — выберите подсказку выше или напишите свою"></textarea>
 <table>
   <thead>
     <tr><th>#</th><th>Сервис</th><th>Сводка</th><th>Статус</th><th>ИИ</th><th>Создан</th></tr>
@@ -50,34 +121,531 @@
   </tbody>
 </table>
 
-<h2>Сервисы</h2>
-<table>
-  <thead><tr><th>#</th><th>Имя</th><th>Статус</th><th>Последний перезапуск</th></tr></thead>
-  <tbody>
-  {% for s in services %}
-    <tr>
-      <td>{{ s.id }}</td>
-      <td>{{ s.name }}</td>
-      <td><span class="badge b-done">{{ s.status }}</span></td>
-      <td class="muted">{{ s.last_restart_at | dt }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<!-- Модальное окно добавления/редактирования сервиса -->
+<div class="modal-bg" id="service-modal">
+  <div class="modal">
+    <h3 id="service-modal-title">Новый сервис</h3>
+    <input type="hidden" id="svc-id">
+    <label for="svc-name">Имя сервиса</label>
+    <input type="text" id="svc-name" placeholder="например, sAuth">
+    <label for="svc-path">Путь к исходникам (файл или каталог)</label>
+    <input type="text" id="svc-path" placeholder="C:\services\service-A\">
+    <label for="svc-logging">Тип логирования</label>
+    <select id="svc-logging">
+      {% for t in log_types %}
+      <option value="{{ t.name }}" title="{{ t.description }}">{{ t.title }}</option>
+      {% endfor %}
+    </select>
+    <div class="muted small" id="svc-logging-help" style="margin-top:6px"></div>
+    <label for="svc-cmd">Команда запуска (необязательно)</label>
+    <input type="text" id="svc-cmd" placeholder="например: C:\Python39\python.exe main.py; пусто — python main.py из каталога">
+    <div class="muted small" style="margin-top:4px">
+      Если пусто: для каталога берётся main.py / app.py / __main__.py / run.py,
+      для .py-файла — запуск через Python текущего окружения.
+    </div>
+    <label for="svc-mode">Режим сервиса</label>
+    <select id="svc-mode">
+      <option value="managed">managed — процесс запускает консоль</option>
+      <option value="external">external — внешний сервис (health-check по URL)</option>
+      <option value="push">push — сервис сам шлёт heartbeat на /api/services/&lt;name&gt;/heartbeat</option>
+    </select>
+    <label for="svc-health">Health URL (для внешнего сервиса)</label>
+    <input type="text" id="svc-health" placeholder="http://127.0.0.1:8101/health">
+    <div class="muted small" style="margin-top:4px">
+      Для external консоль не запускает процесс, а периодически опрашивает URL;
+      при недоступности создаётся инцидент. Для managed поле можно не заполнять.
+    </div>
+    <label class="checkbox-row" style="margin-top:10px">
+      <input type="checkbox" id="svc-autostart">
+      <span>Запускать автоматически вместе с веб-приложением</span>
+    </label>
+    <div class="toolbar" style="justify-content:flex-end; margin-top:18px">
+      <button type="button" class="secondary" onclick="closeServiceModal()">Отмена</button>
+      <button type="button" onclick="saveService()">Сохранить</button>
+    </div>
+  </div>
+</div>
 
 <script>
-async function createIncident() {
-  const raw = document.getElementById('preset').value;
-  const i = raw.indexOf('||');
-  const body = { service_name: raw.slice(0, i), summary: raw.slice(i + 2) };
-  const resp = await fetch('/api/incidents', {
-    method: 'POST',
+// ---------- состояние дашборда ----------
+let servicesCache = [];
+let selectedProcess = null;
+let selectedTitle = '';
+const logTypes = {{ log_types | tojson }};
+const watchedJobs = {};
+
+function jobResultSummary(job) {
+  if (job.status === 'error') return job.error || 'ошибка';
+  const r = job.result || {};
+  if (job.kind === 'collect_logs') {
+    return 'шаблонов: ' + (r.templates_found || 0) + ', файлов: ' + (r.files_scanned || 0) +
+      (r.skipped_dynamic ? ', пропущено динамических: ' + r.skipped_dynamic : '') +
+      (r.logs_path ? ' → ' + r.logs_path : '');
+  }
+  if (job.kind === 'rag_index') {
+    return 'чанков: ' + (r.chunks || 0) + (r.duration_s ? ', ' + r.duration_s + ' с' : '');
+  }
+  if (job.kind === 'rag_search') {
+    return 'найдено: ' + ((r.results || []).length);
+  }
+  if (job.kind === 'rag_eval') {
+    return 'n=' + (r.n || 0);
+  }
+  if (job.kind === 'llm_check') {
+    return (r.provider || '') + ' / ' + (r.model || '') + ' — ' + (r.available ? 'доступна' : 'недоступна');
+  }
+  return '';
+}
+
+function renderJobs() {
+  const panel = document.getElementById('jobs-panel');
+  const list = Object.values(watchedJobs).sort((a, b) => (b._ts || 0) - (a._ts || 0));
+  if (!list.length) {
+    panel.innerHTML = '<div class="muted small">Активных задач нет. Запустите сбор логов или переиндексацию.</div>';
+    return;
+  }
+  panel.innerHTML = list.map(function (job) {
+    const cls = job.status === 'done' ? 'b-done' : (job.status === 'error' ? 'b-failed' : 'b-running');
+    const extra = job.status === 'done' || job.status === 'error' ? '<div class="muted small">' + esc(jobResultSummary(job)) + '</div>' : '';
+    return '<div class="job-row">' +
+      '<div class="job-head"><strong>' + esc(job.title) + '</strong>' +
+      '<span class="badge ' + cls + '">' + esc(job.status) + '</span>' +
+      '<span class="muted small">' + esc(job.message || '') + '</span>' +
+      '<span class="spacer" style="flex:1"></span>' +
+      '<span class="small mono">' + Math.round(job.progress || 0) + '%</span></div>' +
+      '<div class="progress" style="margin-top:6px"><div style="width:' + (job.progress || 0) + '%"></div></div>' +
+      extra + '</div>';
+  }).join('');
+}
+
+async function watchJob(jobId) {
+  if (!jobId || watchedJobs[jobId]) return;
+  try {
+    const resp = await fetch('/api/jobs/' + jobId);
+    if (!resp.ok) return;
+    const job = await resp.json();
+    job._ts = Date.now();
+    watchedJobs[jobId] = job;
+    renderJobs();
+    const timer = setInterval(async function () {
+      try {
+        const r = await fetch('/api/jobs/' + jobId);
+        if (!r.ok) { clearInterval(timer); return; }
+        const data = await r.json();
+        data._ts = watchedJobs[jobId]._ts;
+        watchedJobs[jobId] = data;
+        renderJobs();
+        if (data.status === 'done' || data.status === 'error') {
+          clearInterval(timer);
+          if (data.status === 'done') {
+            toast(data.title + ': ' + jobResultSummary(data), 'ok');
+            if (data.kind === 'collect_logs' || data.kind === 'rag_index') loadServices();
+          } else {
+            toast(data.title + ': ' + (data.error || 'ошибка'), 'error');
+          }
+        }
+      } catch (e) { /* временная ошибка сети — попробуем ещё раз */ }
+    }, 600);
+  } catch (e) { /* ignore */ }
+}
+
+// ---------- процессы ----------
+async function managedAction(name, action) {
+  try {
+    const resp = await fetch('/api/processes/' + encodeURIComponent(name) + '/' + action, { method: 'POST' });
+    const data = await resp.json();
+    if (!resp.ok) { toast('Ошибка: ' + ((data.detail && data.detail.message) || data.detail || resp.status), 'error'); return; }
+    toast(name + ': ' + (data.status || action) + (data.error ? ' — ' + data.error : ''), data.error ? 'error' : 'ok');
+    loadProcesses();
+    setTimeout(function () { loadProcesses(); loadServices(); }, 700);
+  } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
+}
+
+function renderProcesses(items) {
+  const body = document.getElementById('processes-body');
+  if (!items.length) {
+    body.innerHTML = '<tr><td colspan="8" class="muted">Процессов нет. Добавьте сервисы или запустите worker/LLM.</td></tr>';
+    return;
+  }
+  body.innerHTML = items.map(function (p) {
+    const managed = p.source === 'managed';
+    const sel = selectedProcess === p.name ? ' selected' : '';
+    const status = p.status || 'unknown';
+    const actions = managed
+      ? '<div class="btn-group">' +
+        '<button type="button" class="small secondary" data-proc-action="start" data-proc="' + esc(p.name) + '">▶</button>' +
+        '<button type="button" class="small secondary" data-proc-action="stop" data-proc="' + esc(p.name) + '">■</button>' +
+        '<button type="button" class="small secondary" data-proc-action="restart" data-proc="' + esc(p.name) + '">↻</button></div>'
+      : '<span class="pill">pm2</span>';
+    const title = p.title && p.title !== p.name ? ' <span class="muted small">' + esc(p.title) + '</span>' : '';
+    const err = p.error ? '<div class="small" style="color:#fca5a5;max-width:320px">' + esc(p.error) + '</div>' : '';
+    return '<tr class="clickable' + sel + '" data-proc-row="' + esc(p.name) + '" data-title="' + esc(p.title || p.name) + '">' +
+      '<td><strong class="mono">' + esc(p.name) + '</strong>' + title + err + '</td>' +
+      '<td><span class="badge b-' + esc(status) + '">' + esc(status) + '</span>' +
+      (p.note ? ' <span class="muted small">' + esc(p.note) + '</span>' : '') + '</td>' +
+      '<td class="num-cell mono">' + (p.cpu == null ? '—' : p.cpu + '%') + '</td>' +
+      '<td class="num-cell mono">' + fmtMemory(p.memory) + '</td>' +
+      '<td class="num-cell mono">' + (p.restarts == null ? '—' : p.restarts) + '</td>' +
+      '<td class="num-cell mono">' + fmtUptime(p.uptime_seconds) + '</td>' +
+      '<td class="num-cell mono">' + (p.pid == null ? '—' : p.pid) + '</td>' +
+      '<td>' + actions + '</td></tr>';
+  }).join('');
+}
+
+async function loadProcesses() {
+  try {
+    const resp = await fetch('/api/processes');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderProcesses(data.processes || []);
+    const providerEl = document.getElementById('llm-provider');
+    const modelEl = document.getElementById('llm-model');
+    providerEl.textContent = data.llm_provider || '—';
+    modelEl.textContent = data.llm_model || '';
+    const toggleBtn = document.getElementById('btn-toggle-provider');
+    toggleBtn.textContent = 'Переключить на ' + (data.llm_provider === 'local' ? 'внешнюю' : 'локальную');
+  } catch (e) { /* ignore */ }
+}
+
+document.getElementById('btn-toggle-provider').addEventListener('click', async function () {
+  const btn = this;
+  btn.disabled = true;
+  try {
+    const current = document.getElementById('llm-provider').textContent.trim();
+    const target = current === 'local' ? 'external' : 'local';
+    const sResp = await fetch('/api/settings');
+    const sData = await sResp.json();
+    const settings = Object.assign({}, sData.settings || {}, { LLM_PROVIDER: target });
+    const resp = await fetch('/api/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: settings, llm_models: sData.llm_models || [] })
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) { toast('Ошибка: ' + (data.detail || resp.status), 'error'); return; }
+    toast('Провайдер LLM переключён: ' + target, 'ok');
+    loadProcesses();
+  } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
+  finally { btn.disabled = false; }
+});
+
+const LOG_OUT_LINES = 200;
+const LOG_ERR_LINES = 100;
+let logSelecting = false;
+
+function logHasSelection() {
+  const pre = document.getElementById('process-log');
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+  return pre.contains(sel.anchorNode) || pre.contains(sel.focusNode);
+}
+
+function countLines(text) {
+  return text ? text.replace(/\n$/, '').split('\n').length : 0;
+}
+
+async function loadLogs() {
+  if (!selectedProcess) return;
+  try {
+    const [outResp, errResp] = await Promise.all([
+      fetch('/api/logs/' + encodeURIComponent(selectedProcess) + '?stream=out&lines=' + LOG_OUT_LINES),
+      fetch('/api/logs/' + encodeURIComponent(selectedProcess) + '?stream=err&lines=' + LOG_ERR_LINES)
+    ]);
+    const out = outResp.ok ? await outResp.text() : '';
+    const err = errResp.ok ? await errResp.text() : '';
+    // не перерисовываем консоль, пока пользователь выделяет/копирует текст
+    if (logSelecting || logHasSelection()) return;
+    const pre = document.getElementById('process-log');
+    const outLabel = 'stdout (' + tr('хвост, до ') + LOG_OUT_LINES + ' ' + tr('строк') + ')';
+    const errLabel = 'stderr (' + tr('хвост, до ') + LOG_ERR_LINES + ' ' + tr('строк') + ')';
+    const text = '--- ' + outLabel + ' ---\n' +
+      (out || '(empty)') + '\n\n--- ' + errLabel + ' ---\n' +
+      (err || '(empty)');
+    if (pre.textContent !== text) pre.textContent = text;
+    const meta = document.getElementById('log-meta');
+    if (meta) meta.textContent = 'out ' + countLines(out) + ' / err ' + countLines(err) + ' ' + tr('строк');
+    if (document.getElementById('log-autoscroll').checked) pre.scrollTop = pre.scrollHeight;
+  } catch (e) { /* ignore */ }
+}
+
+async function copyLogs() {
+  const pre = document.getElementById('process-log');
+  const text = (pre && pre.textContent) ? pre.textContent : '';
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+    }
+    toast(tr('Логи скопированы в буфер обмена'), 'ok');
+  } catch (e) {
+    toast(tr('Не удалось скопировать логи: ') + e, 'error');
+  }
+}
+
+document.getElementById('process-log').addEventListener('mousedown', function () { logSelecting = true; });
+document.addEventListener('mouseup', function () { logSelecting = false; });
+document.getElementById('btn-copy-logs').addEventListener('click', copyLogs);
+
+function selectProcess(name, title) {
+  selectedProcess = name;
+  selectedTitle = title || name;
+  document.getElementById('log-title').textContent = name;
+  document.querySelectorAll('#processes-body tr').forEach(function (tr) {
+    tr.classList.toggle('selected', tr.getAttribute('data-proc-row') === name);
+  });
+  loadLogs();
+}
+
+document.getElementById('processes-body').addEventListener('click', function (ev) {
+  const btn = ev.target.closest('button[data-proc-action]');
+  if (btn) {
+    ev.stopPropagation();
+    managedAction(btn.getAttribute('data-proc'), btn.getAttribute('data-proc-action'));
+    return;
+  }
+  const tr = ev.target.closest('tr[data-proc-row]');
+  if (tr) selectProcess(tr.getAttribute('data-proc-row'), tr.getAttribute('data-title'));
+});
+
+// ---------- сервисы ----------
+function openServiceModal(service) {
+  document.getElementById('service-modal').classList.add('open');
+  document.getElementById('service-modal-title').textContent = service ? 'Редактировать сервис' : 'Новый сервис';
+  document.getElementById('svc-id').value = service ? service.id : '';
+  document.getElementById('svc-name').value = service ? service.name : '';
+  document.getElementById('svc-path').value = service ? (service.source_path || '') : '';
+  document.getElementById('svc-logging').value = service ? (service.logging_type || 'python_logging') : 'python_logging';
+  document.getElementById('svc-cmd').value = service ? (service.start_command || '') : '';
+  document.getElementById('svc-mode').value = service ? (service.mode || 'managed') : 'managed';
+  document.getElementById('svc-health').value = service ? (service.health_url || '') : '';
+  document.getElementById('svc-autostart').checked = !!(service && service.autostart);
+  updateLoggingHelp();
+}
+function closeServiceModal() { document.getElementById('service-modal').classList.remove('open'); }
+function updateLoggingHelp() {
+  const val = document.getElementById('svc-logging').value;
+  const item = logTypes.find(function (t) { return t.name === val; });
+  document.getElementById('svc-logging-help').textContent = item ? item.description : '';
+}
+document.getElementById('svc-logging').addEventListener('change', updateLoggingHelp);
+document.getElementById('btn-add-service').addEventListener('click', function () { openServiceModal(null); });
+
+async function saveService() {
+  const id = document.getElementById('svc-id').value;
+  const body = {
+    name: document.getElementById('svc-name').value.trim(),
+    source_path: document.getElementById('svc-path').value.trim(),
+    logging_type: document.getElementById('svc-logging').value,
+    start_command: document.getElementById('svc-cmd').value.trim(),
+    autostart: document.getElementById('svc-autostart').checked,
+    mode: document.getElementById('svc-mode').value,
+    health_url: document.getElementById('svc-health').value.trim()
+  };
+  if (!body.name) { alert('Введите имя сервиса'); return; }
+  const resp = await fetch(id ? '/api/services/' + id : '/api/services', {
+    method: id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
-  if (!resp.ok) { alert('Ошибка создания: ' + resp.status); return; }
-  location.reload();
+  const data = await resp.json().catch(function () { return {}; });
+  if (!resp.ok) { alert('Ошибка: ' + (data.detail || resp.status)); return; }
+  closeServiceModal();
+  toast('Сервис сохранён: ' + data.name, 'ok');
+  loadServices();
 }
-setTimeout(function () { location.reload(); }, 15000);
+
+async function deleteService(id, name) {
+  if (!confirm('Удалить сервис "' + name + '" и связанные инциденты/анализы?')) return;
+  const resp = await fetch('/api/services/' + id, { method: 'DELETE' });
+  const data = await resp.json().catch(function () { return {}; });
+  if (!resp.ok) { toast('Ошибка удаления: ' + (data.detail || resp.status), 'error'); return; }
+  toast('Сервис удалён: ' + name, 'ok');
+  loadServices();
+}
+
+async function collectLogs(id) {
+  try {
+    const resp = await fetch('/api/services/' + id + '/collect-logs', { method: 'POST' });
+    const data = await resp.json().catch(function () { return {}; });
+    if (resp.status === 409 && data.detail && data.detail.job) {
+      watchJob(data.detail.job.id);
+      toast('Сбор логов уже выполняется: ' + data.detail.message, '');
+      return;
+    }
+    if (!resp.ok) { toast('Ошибка запуска: ' + (data.detail || resp.status), 'error'); return; }
+    watchJob(data.id);
+  } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
+}
+
+function renderServices(services) {
+  const body = document.getElementById('services-body');
+  if (!services.length) {
+    body.innerHTML = '<tr><td colspan="6" class="muted">Сервисов нет — нажмите «Добавить сервис».</td></tr>';
+    return;
+  }
+  body.innerHTML = services.map(function (s) {
+    const files = (s.knowledge_files || []);
+    const knowledge = files.length
+      ? files.map(function (f) { return '<span class="pill">' + esc(f) + '</span>'; }).join(' ')
+      : '<span class="muted">—</span>';
+    const cmd = s.start_command
+      ? '<div class="muted small mono">cmd: ' + esc(s.start_command) + '</div>' : '';
+    const auto = s.autostart ? ' <span class="pill" title="Запускается вместе с веб-приложением">автозапуск</span>' : '';
+    return '<tr data-service-id="' + s.id + '">' +
+      '<td>' + s.id + '</td>' +
+      '<td><strong>' + esc(s.name) + '</strong>' + auto + '<div class="muted small">' + esc(s.status || '') + '</div>' + cmd + '</td>' +
+      '<td class="mono small" style="max-width:420px;word-break:break-all">' + esc(s.source_path || '—') + '</td>' +
+      '<td><span class="pill">' + esc(s.logging_type) + '</span></td>' +
+      '<td>' + knowledge + '</td>' +
+      '<td><div class="btn-group">' +
+      '<button type="button" class="small success" data-svc-proc="start" data-svc-name="' + esc(s.name) + '" data-proc-name="' + esc(s.name) + '">▶ Запустить</button>' +
+      '<button type="button" class="small secondary" data-svc-proc="restart" data-proc-name="' + esc(s.name) + '">↻</button>' +
+      '<button type="button" class="small secondary" data-svc-proc="stop" data-proc-name="' + esc(s.name) + '">■</button>' +
+      '<button type="button" class="small" data-svc-collect="' + s.id + '" data-svc-name="' + esc(s.name) + '">Собрать логи</button>' +
+      '<button type="button" class="small secondary" data-svc-edit="' + s.id + '">✎</button>' +
+      '<button type="button" class="small danger" data-svc-delete="' + s.id + '" data-svc-name="' + esc(s.name) + '">✕</button>' +
+      '</div></td></tr>';
+  }).join('');
+}
+
+async function loadServices() {
+  try {
+    const resp = await fetch('/api/services');
+    if (!resp.ok) return;
+    servicesCache = await resp.json();
+    renderServices(servicesCache);
+    renderIncidentServices();
+  } catch (e) { /* ignore */ }
+}
+
+// ---------- тестовый инцидент из добавленного сервиса ----------
+let incidentSuggestions = [];
+let incidentServicesSig = null;
+
+function renderIncidentServices() {
+  const sel = document.getElementById('incident-service');
+  const sig = servicesCache.map(function (s) { return s.id + ':' + s.name; }).join('|');
+  if (sig === incidentServicesSig) return; // список не менялся — не сбрасываем выбор
+  incidentServicesSig = sig;
+  const prev = sel.value;
+  if (!servicesCache.length) {
+    sel.innerHTML = '<option value="">— нет сервисов —</option>';
+    document.getElementById('incident-suggestion').innerHTML = '';
+    return;
+  }
+  sel.innerHTML = servicesCache.map(function (s) {
+    return '<option value="' + s.id + '">' + esc(s.name) + '</option>';
+  }).join('');
+  if (prev && servicesCache.some(function (s) { return String(s.id) === prev; })) sel.value = prev;
+  loadIncidentSuggestions();
+}
+
+async function loadIncidentSuggestions() {
+  const sel = document.getElementById('incident-service');
+  const id = sel.value;
+  const sug = document.getElementById('incident-suggestion');
+  const summary = document.getElementById('incident-summary');
+  if (!id) { sug.innerHTML = ''; return; }
+  try {
+    const resp = await fetch('/api/services/' + id + '/incident-suggestions');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    incidentSuggestions = data.suggestions || [];
+    sug.innerHTML = incidentSuggestions.map(function (s, i) {
+      return '<option value="' + i + '" title="' + esc(s.summary) + '">' + esc(s.title) + '</option>';
+    }).join('');
+    if (incidentSuggestions.length) summary.value = incidentSuggestions[0].summary;
+  } catch (e) { /* ignore */ }
+}
+
+document.getElementById('incident-service').addEventListener('change', loadIncidentSuggestions);
+document.getElementById('incident-suggestion').addEventListener('change', function () {
+  const item = incidentSuggestions[Number(this.value)];
+  if (item) document.getElementById('incident-summary').value = item.summary;
+});
+
+document.getElementById('services-body').addEventListener('click', function (ev) {
+  const procBtn = ev.target.closest('button[data-svc-proc]');
+  if (procBtn) {
+    managedAction(procBtn.getAttribute('data-proc-name'), procBtn.getAttribute('data-svc-proc'));
+    return;
+  }
+  const collectBtn = ev.target.closest('button[data-svc-collect]');
+  if (collectBtn) { collectLogs(collectBtn.getAttribute('data-svc-collect')); return; }
+  const editBtn = ev.target.closest('button[data-svc-edit]');
+  if (editBtn) {
+    const id = Number(editBtn.getAttribute('data-svc-edit'));
+    openServiceModal(servicesCache.find(function (s) { return s.id === id; }));
+    return;
+  }
+  const delBtn = ev.target.closest('button[data-svc-delete]');
+  if (delBtn) {
+    deleteService(delBtn.getAttribute('data-svc-delete'), delBtn.getAttribute('data-svc-name'));
+  }
+});
+
+// ---------- переиндексация и инциденты ----------
+document.getElementById('btn-reindex').addEventListener('click', async function () {
+  const btn = this;
+  btn.disabled = true;
+  try {
+    const resp = await fetch('/api/plugins/rag_index/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ params: {} })
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (resp.status === 409 && data.detail && data.detail.job) {
+      watchJob(data.detail.job.id);
+      toast('Переиндексация уже выполняется', '');
+    } else if (!resp.ok) {
+      toast('Ошибка: ' + (data.detail || resp.status), 'error');
+    } else {
+      watchJob(data.id);
+    }
+  } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
+  setTimeout(function () { btn.disabled = false; }, 1500);
+});
+
+async function createIncident() {
+  const sel = document.getElementById('incident-service');
+  const opt = sel.options[sel.selectedIndex];
+  const serviceName = opt ? opt.textContent.trim() : '';
+  const summary = document.getElementById('incident-summary').value.trim();
+  if (!sel.value || !serviceName) {
+    toast('Сначала добавьте сервис на дашборде', 'error');
+    return;
+  }
+  if (summary.length < 3) {
+    toast('Заполните сводку инцидента (минимум 3 символа)', 'error');
+    return;
+  }
+  try {
+    const resp = await fetch('/api/incidents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ service_name: serviceName, summary: summary })
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) {
+      toast('Ошибка создания: ' + (data.detail || resp.status), 'error');
+      return;
+    }
+    toast('Инцидент #' + data.id + ' создан и поставлен в очередь', 'ok');
+    setTimeout(function () { location.reload(); }, 600);
+  } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
+}
+
+// ---------- периодическое обновление ----------
+loadProcesses();
+loadServices();
+setInterval(loadProcesses, 2500);
+setInterval(function () { if (selectedProcess) loadLogs(); }, 2500);
+setInterval(loadServices, 8000);
 </script>
 {% endblock %}

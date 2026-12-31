@@ -1,0 +1,56 @@
+"""Приём логов от push-сервисов (POST /api/services/<name>/logs)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from app_paths import LOGS_DIR
+from app_validation import is_valid_service_name, safe_log_path
+from domain.errors import DomainError, ValidationError
+
+_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+_lock = threading.Lock()
+
+
+class LogIngestService:
+    """Дописывает присланную запись в logs/<service>.{out,err}.log (JSONL)."""
+
+    def __init__(self, logs_dir: Optional[Path] = None) -> None:
+        self._logs_dir = Path(logs_dir) if logs_dir is not None else LOGS_DIR
+
+    def append(self, service_name: str, entry: Dict[str, Any]) -> dict:
+        if not is_valid_service_name(service_name):
+            raise ValidationError("некорректное имя сервиса")
+        level = str(entry.get("level") or "INFO").upper()
+        if level not in _LEVELS:
+            level = "INFO"
+        raw_msg = entry.get("msg") if "msg" in entry else entry.get("message", "")
+        msg = str(raw_msg or "")[:4000]
+        stream_raw = str(entry.get("stream") or "stderr").lower()
+        stream = "stderr" if stream_raw.startswith("err") else "stdout"
+        ts = entry.get("ts") or datetime.now().astimezone().isoformat(
+            timespec="milliseconds"
+        )
+        record = {
+            "ts": ts,
+            "level": level,
+            "service": service_name,
+            "pid": entry.get("pid"),
+            "stream": stream,
+            "msg": msg,
+        }
+        target = "err" if level in ("ERROR", "CRITICAL") else "out"
+        path = safe_log_path(self._logs_dir, service_name, target)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps(record, ensure_ascii=False, default=str)
+            with _lock:
+                with path.open("a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+        except OSError as exc:
+            raise DomainError(f"не удалось записать лог: {exc}") from exc
+        return {"ok": True, "service": service_name, "file": path.name, "level": level}

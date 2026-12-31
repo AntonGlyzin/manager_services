@@ -1,0 +1,298 @@
+# Эксплуатация и диагностика
+
+## Запуск и остановка
+
+### Новый способ (рекомендуется)
+
+```powershell
+.venv\Scripts\python.exe run.py
+# или другой порт:
+.venv\Scripts\python.exe run.py --port 8010
+```
+
+Остановка — `Ctrl+C` в консоли. Вместе с веб-приложением запускаются и при
+выходе останавливаются управляемые процессы (`ai_worker`, при local-провайдере
+`llama_server`, сервисы с `autostart`).
+
+Типовые параметры запуска:
+
+```powershell
+.venv\Scripts\python.exe run.py --host 127.0.0.1 --port 8000 --log-level info
+# --color включает цветные ANSI-логи uvicorn (по умолчанию выключены,
+# потому что в cmd.exe они выглядят как ←[32m)
+```
+
+### Legacy-способ (pm2)
+
+`manager_services.bat start|stop|restart|status` и `scripts/`:
+- `scripts/install_pm2.ps1`, `start_all.ps1`, `stop_all.ps1`, `status.ps1`;
+- `ecosystem.config.js` — 5 демо-сервисов + `ai_worker` + `web_api`;
+- `scripts/start_llm.ps1` / `stop_llm.ps1` — локальный llama-server;
+- `scripts/start_prometheus.ps1` / `stop_prometheus.ps1`.
+
+Если pm2-стек уже запущен, не запускайте одновременно второй `run.py` на том
+же порту — либо остановите pm2-процесс `web_api`. Если запущен только `run.py`,
+а pm2-процессов `ai_worker` нет, дублей не будет; если `ai_worker` есть в pm2,
+`run.py` не станет запускать свой managed-worker, а `restart_ai_worker()` будет
+перезапускать его через `pm2 restart ai_worker`.
+
+## База данных и миграции
+
+SQLite `data/app.db`, SQLAlchemy 2.0 async + aiosqlite, WAL:
+на каждом соединении `PRAGMA journal_mode=WAL`, `synchronous=NORMAL`,
+`busy_timeout=5000`.
+
+Таблицы: `services`, `incidents`, `ai_analyses`, `restart_history`.
+
+Alembic:
+- `0001_initial` — начальная схема;
+- `0002_service_source` — `services.source_path`, `services.logging_type`;
+- `0003_service_process` — `services.start_command`, `services.autostart`.
+
+`init_db()` при старте `run.py` вызывает `Base.metadata.create_all` и затем
+досоздаёт недостающие колонки `services` через `ALTER TABLE` (для уже
+существующей БД). Для «чистой» истории схемы можно использовать Alembic:
+
+```powershell
+.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+`DB_PATH` переопределяет путь к БД. При переключении на другую БД запустите
+`python scripts/init_db.py` (legacy) или просто стартуйте `run.py` — таблицы
+создадутся, а сервисы добавляются через UI.
+
+## Порты
+
+| Порт | Что |
+|---|---|
+| 8000 | Веб-консоль (`run.py`) |
+| 8080 | Локальный LLM `llama-server` (при `LLM_PROVIDER=local`) |
+| 9090 | Prometheus (legacy-скрипт) |
+
+## Процессы: как читать статусы
+
+- **pm2-процессы** (`source: "pm2"`): статус `online`/`stopped`/`errored`,
+  CPU/память из `pm2 jlist`, кнопки управления из веба отсутствуют (управление
+  через pm2 или legacy bat). Клик по строке показывает логи из путей pm2.
+- **managed-процессы** (`source: "managed"`): `ai_worker`, `llama_server`,
+  сервисы из БД. Статусы:
+  - `online` — процесс запущен;
+  - `stopped` — не запущен (или нормально остановлен);
+  - `errored` — ошибка запуска (нет пути/команды/бинаря) или процесс завершился
+    с ненулевым кодом; текст ошибки показывается под именем;
+  - `disabled` — `llama_server` при `LLM_PROVIDER=external`.
+- `ai_worker` перезапускается автоматически после переиндексации RAG;
+  `restart_ai_worker()`: managed → pm2 → запуск заново.
+
+## Частые проблемы и решения
+
+### Сайт не открывается, а в логах `GET /v1/models 404` / `GET /health 200`
+
+`/v1/models` — путь OpenAI-совместимого API, а не веб-консоли; такого маршрута
+у веб-приложения нет, 404 ожидаем. Открывайте именно
+`http://127.0.0.1:8000/` (без пути, без `https`). Проверить сервер можно:
+
+```powershell
+curl.exe -i http://127.0.0.1:8000/
+```
+
+Если браузер не открывает localhost — попробуйте инкогнито/другой браузер
+(расширения/прокси) или другой порт (`--port 8010`).
+
+### Порт занят (`[Errno 10048]` / address already in use)
+
+Найдите процесс на порту и остановите его либо запустите на другом порту:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000 -State Listen
+.venv\Scripts\python.exe run.py --port 8010
+```
+
+### Файлы `data\app.db` / `logs\ai_worker.out.log` заняты другим процессом
+
+Причина — осиротевшие дочерние процессы (`ai_worker`, `llama_server`, сервисы),
+если веб-приложение закрыли аварийно (например, крестиком консоли), и
+`shutdown()` не успел выполниться. В текущей версии дочерние процессы
+привязаны к Windows Job Object с `KILL_ON_JOB_CLOSE` — при завершении
+веб-процесса ОС убивает их автоматически; при штатной остановке используется
+`taskkill /T /F`, чтобы завершить и дочерний процесс venv-лаунчера.
+
+Если процессы остались от старой версии (или процесс запущен вне консоли) —
+найдите и остановите их вручную:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -match 'manager_services-main' -and $_.CommandLine -match 'ai\.worker' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+Проверить, что файлы больше не заблокированы (и порт 8000 свободен):
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+```
+
+Не запускайте несколько экземпляров веба на одном порту; старые воркеры
+(запущенные до исправления) могли остаться после каждого закрытия консоли.
+
+### Сервис не запускается
+
+Смотрите текст ошибки под именем процесса в таблице «Процессы» и stderr в
+панели логов:
+- «не указан путь к исходникам» — заполните `source_path` у сервиса;
+- «путь к исходникам не найден» — проверьте строку пути (абсолютный путь на
+  этой машине/в контейнере);
+- «не найден main.py/app.py…» — укажите явную «Команду запуска», например
+  `C:\Python39\python.exe main.py`;
+- процесс стартует и сразу падает — не хватает зависимостей в `.venv` проекта.
+  Укажите в команде запуска интерпретатор окружения сервиса;
+- сервис уже запущен внешне — не запускайте второй экземпляр либо остановите
+  внешний; для сбора логов достаточно кнопки «Собрать логи» (если runtime-логи
+  не нужны).
+
+### `sqlite3.OperationalError: database is locked`
+
+- В обычном запуске используется пул соединений SQLAlchemy; `busy_timeout=5000`
+  выставляется ПЕРВЫМ на каждом соединении, `journal_mode=WAL` включается один
+  раз (только если БД ещё не в WAL). `NullPool` — только для тестов
+  (`APP_ENV=test`/`APP_TESTING=1`), где соединения живут в разных event loop.
+- Воркер перехватывает кратковременные `database is locked` в цикле опроса и
+  повторяет попытку через `LLM_POLL_INTERVAL`, не падая.
+- Если ошибка повторяется: проверьте, что не запущено несколько экземпляров
+  воркера/веба на одну БД, и что путь `DB_PATH` не на сетевом диске;
+  перезапустите `run.py`.
+
+### Доступ к веб-консоли / токен `APP_TOKEN`
+
+- Если в `.env`/окружении задан `APP_TOKEN`, все страницы и API требуют вход:
+  браузер перенаправляется на `/login`, API — `Authorization: Bearer <token>`,
+  `X-API-Token` или `Basic`. Выход — `/logout`.
+- Пустой `APP_TOKEN` допустим только на loopback (`127.0.0.1`/`localhost`/`::1`);
+  `run.py --host 0.0.0.0` без токена завершится с ошибкой (код 2).
+- Запросы с чужим `Host` отклоняются с 400 (`invalid host header`), с чужим
+  `Origin`/`Sec-Fetch-Site` для POST/PUT/PATCH/DELETE — с 403.
+- `LLM_EXTERNAL_BASE_URL`, `APP_TOKEN`, `APP_ALLOWED_HOSTS` через `/settings` не
+  меняются — только вручную в `.env`. Опасные изменения путей (`LLAMA_SERVER_BIN`,
+  `LLAMA_MODEL_PATH`, каталоги RAG) спрашивают подтверждение и пишутся в
+  `data/audit.jsonl`.
+
+### Инцидент долго в `analyzing` / повторные попытки
+
+- Воркер держит lease (`claimed_at`) и продлевает его heartbeat'ом, пока агент
+  работает; при падении воркера инцидент с истёкшим `LLM_LEASE_SECONDS` вернётся
+  в `pending` при старте/периодической проверке другого воркера.
+- При временной ошибке LLM/невалидном отчёте инцидент уходит в retry с паузой
+  `LLM_RETRY_BACKOFF·2^(attempts-1)`; после `LLM_MAX_ATTEMPTS` попыток —
+  терминальный `failed`. Причина последней ошибки — в `incidents.last_error` и
+  `ai_analyses.error`, шаги — в `ai_analyses.steps`.
+- 400/401/403 от LLM (`LlmClientError`) не ретраятся — проверьте ключ/модель.
+
+### LLM недоступна / инцидент `failed`
+
+- Проверьте `/plugins` → `llm_check` и `/ready`.
+- Внешняя LLM: нужен действующий ключ OpenCode Go и модель с доступом
+  (например, `opencode-go/deepseek-v4.1-flash`); при 403/404 проверьте ключ и
+  имя модели в `/settings`. Клиент сам добавляет обязательный заголовок
+  `x-opencode-session`.
+- Локальная LLM: проверьте `LLAMA_SERVER_BIN`, `LLAMA_MODEL_PATH`, порт 8080,
+  что процесс `llama_server` в статусе `online`; при отсутствии видеокарты
+  используйте `LLM_PROVIDER=external`.
+- После 3 подряд ошибок (`LLM_CIRCUIT_THRESHOLD`) срабатывает circuit breaker
+  на 30 с (`LLM_CIRCUIT_COOLDOWN`) — запросы временно блокируются.
+- Причина отказа сохраняется в `ai_analyses.recommendation` (`LLM unavailable:
+  ...`), детали запроса — в `data/ai_requests.jsonl`.
+
+### Инцидент висит в `pending`
+
+AI Worker не запущен или не может опрашивать БД:
+- в таблице «Процессы» `ai_worker` должен быть `online`; если `stopped` —
+  нажмите ▶ или проверьте `AUTOSTART_WORKER=1` и перезапустите `run.py`;
+- если `errored` — смотрите stderr в логах `ai_worker` (например, ошибка
+  импорта зависимостей — проверьте `.venv`).
+
+### RAG-поиск пустой или «индекс не найден»
+
+Соберите индекс: дашборд → «Переиндексировать RAG» (или `/plugins` →
+`rag_index`). При первом запуске скачиваются модели e5-small и реранкера
+(нужен доступ к huggingface.co). Проверьте каталог
+`RAG_INDEX_DIR` (`data/index/`): должны быть `chunks.jsonl` и `vectors.npy`.
+После правки `knowledge/` индекс нужно пересобирать вручную/кнопкой (кроме
+смены `INDEX_AFFECTING_KEYS` в `/settings` — тогда запускается автоматически).
+
+### «Собрать логи» завершилось с ошибкой
+
+- проверьте `source_path` и тип логирования (`python_logging` для `logging.*` /
+  `logger.*`, `sitecustomize` для `print`/`stdout`/`stderr`/`SCENARIOS`,
+  `custom` — только ручной `manual.md`);
+- посмотрите поле `errors` в результате задачи на `/plugins` или в блоке
+  «Задачи» (например, синтаксическая ошибка в одном файле — остальные
+  обрабатываются);
+- полностью динамические сообщения не извлекаются намеренно и считаются в
+  `skipped_dynamic` — допишите их в `manual.md`.
+
+### Тестовый инцидент не создаётся
+
+На дашборде выберите сервис из списка (это реальные записи БД); если сервисов
+нет — добавьте сервис. Старые пресеты демо-сервисов (`svc_*`) работают, только
+если соответствующие сервисы есть в БД. Ошибка API показывается toast-ом с
+текстом `detail`.
+
+### Прокрутка результата плагина «прыгает» вверх
+
+Исправлено: страница `/plugins` и страница настроек перерисовывают блок
+результата только при изменении задачи (`dataset.sig`), поэтому прокрутка
+сохраняется. Если всё же прыгает — обновите страницу (Ctrl+F5), чтобы
+подтянулся новый шаблон.
+
+### `GET /api/processes` отвечает медленно
+
+Каждый вызов запускает `pm2 jlist`, если pm2 установлен; результат кэшируется
+на 2 секунды. Если pm2 не нужен — он не мешает (проверка `shutil.which`).
+
+## Где смотреть логи
+
+- Дашборд → «Логи процесса» (stdout + stderr, автообновление 2.5 с);
+- файлы в `logs/`: `<service>.out.log`, `<service>.err.log` (JSONL для
+  сервисов под `sitecustomize`), `ai_worker.*`, `llama-server.*`,
+  `web_api.*` (если запущено через pm2);
+- `logs/dumps/` — дампы потоков от `faulthandler` (интервал `DUMP_INTERVAL`);
+- `data/ai_requests.jsonl` — журнал обращений к LLM;
+- консоль `run.py` — логи uvicorn/HTTP-запросов.
+
+## Наблюдаемость (Sentry, Prometheus)
+
+- Sentry включается только при `SENTRY_DSN`; опционально `SENTRY_ENVIRONMENT`,
+  `SENTRY_RELEASE`, `SENTRY_TRACES_SAMPLE_RATE`. Необработанные ошибки FastAPI и
+  ошибки фоновых задач/воркера отправляются через `capture_exception`.
+- Prometheus-метрики доступны на `/metrics`; конфиг для скрейпа —
+  `observability/prometheus.yml`, правила алертов — `observability/alerts.yml`;
+  legacy-запуск — `scripts/start_prometheus.ps1` (порт 9090, бинарь в
+  `tools/prometheus/`, TSDB — `data/prometheus/`).
+
+## Тесты
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest -q
+```
+
+Тесты (`tests/`) используют временную БД/каталоги и `APP_ENV=test` (только в
+этом режиме разрешён `Host: testserver`); проверяют валидацию имён/путей,
+Host/Origin/токен, защищённые настройки, очередь с fencing/lease/retry,
+бюджет контекста, санитизацию заметок инцидентов и circuit breaker.
+
+## Безопасность и ограничения
+
+- Приложение слушает `127.0.0.1`; встроенной аутентификации нет — не
+  публикуйте порт в сеть без reverse-proxy/авторизации.
+- `.env` содержит ключи API — не коммитить (файл в `.gitignore`); в
+  `GET /api/settings` секрет не возвращается.
+- Путь `source_path` и команда запуска — доверенные данные локального
+  администратора; веб-консоль исполняет указанную команду как процесс.
+- ИИ по умолчанию только рекомендует: `restart_service` отключён
+  (`ALLOW_RESTART=0`); включение даёт агенту право выполнять `pm2 restart`.
+- Runtime-логи сторонних сервисов собираются, только если сервис запущен через
+  консоль (тогда внедряется `sitecustomize`); внешние лог-файлы автоматически
+  не подключаются.
+- Демо-сервисы `services/*`, pm2 и скрипты `scripts/` — legacy-слой; новый
+  функционал работает через `run.py` и веб-консоль.

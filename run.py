@@ -1,0 +1,79 @@
+"""Единая точка запуска manager_services: веб-приложение FastAPI.
+
+Запуск:  python run.py [--host 127.0.0.1] [--port 8000]
+
+Вместе с веб-приложением поднимаются AI Worker и (если выбран локальный
+провайдер) llama-server — см. ``runtime/process_manager.py``. Дочерние
+процессы также управляются из дашборда (/api/processes). Настройки берутся
+из ``.env`` (редактируются на странице /settings).
+
+Старые скрипты из ``scripts/`` оставлены для совместимости; основной сценарий
+запускается этой точкой входа.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from app_paths import APP_DIR
+
+ROOT = APP_DIR
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+# на Windows консоль по умолчанию не UTF-8
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+from app_config import ensure_env_file, get_settings_store, load_env  # noqa: E402
+from app_validation import is_loopback_host  # noqa: E402
+
+ensure_env_file()
+load_env()
+_settings = get_settings_store()
+
+
+def main() -> int:
+    """Запустить uvicorn с веб-приложением."""
+    import uvicorn
+
+    parser = argparse.ArgumentParser(
+        description="Менеджер сервисов — единая точка запуска (FastAPI + AI Worker)"
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--log-level", default="info")
+    parser.add_argument(
+        "--color",
+        action="store_true",
+        help="цветные логи uvicorn (по умолчанию выключены: в cmd ANSI-коды выглядят как ←[32m)",
+    )
+    args = parser.parse_args()
+
+    # Защита контура: наружу (не loopback) — только с явно заданным APP_TOKEN.
+    if not is_loopback_host(args.host) and not _settings.get("APP_TOKEN", "").strip():
+        print(
+            "ERROR: запуск на не-loopback адресе "
+            f"({args.host}) без токена запрещён. Задайте APP_TOKEN в .env/окружении "
+            "или используйте --host 127.0.0.1.",
+            file=sys.stderr,
+        )
+        return 2
+
+    uvicorn.run(
+        "web.app:app",
+        host=args.host,
+        port=args.port,
+        log_level=args.log_level,
+        use_colors=args.color,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+# Ключ → (имя сервиса, сводка инцидента).
 INCIDENT_PRESETS: dict[str, tuple[str, str]] = {
     "gateway_timeout": (
         "svc_payments",
@@ -23,4 +24,13 @@ INCIDENT_PRESETS: dict[str, tuple[str, str]] = {
         "svc_orders",
         "Ошибки заказа: order failed: db timeout on db-2, оформление заказов падает",
     ),
+}
+
+# Человекочитаемые названия сценариев для интерфейса.
+PRESET_TITLES: dict[str, str] = {
+    "gateway_timeout": "Таймаут платёжного шлюза",
+    "brute_force": "Brute force: входы и JWT",
+    "reports_oom": "Падение отчётов (OOM)",
+    "smtp_outage": "Недоступен SMTP",
+    "db_timeout": "Таймаут базы данных заказов",
 }

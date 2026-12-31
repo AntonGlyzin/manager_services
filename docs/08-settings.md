@@ -1,0 +1,172 @@
+# Настройки и `.env`
+
+Все редактируемые параметры хранятся в файле `.env` в корне проекта
+(в `.gitignore`). Файл можно править вручную или через страницу `/settings`;
+`app_config.py` загружает его при импорте в `os.environ` (не перезатирая уже
+заданные переменные окружения) и умеет атомарно перезаписывать при сохранении
+из интерфейса.
+
+## Как читается и сохраняется
+
+- `load_env()` — читает `.env`, для каждой пары `KEY=VALUE` делает
+  `os.environ.setdefault(KEY, VALUE)`. Вызывается при импорте `app_config`
+  (и, соответственно, `ai/config.py`, `rag/config.py`, `run.py`).
+- `save_settings(updates)` — объединяет текущий `.env` с изменениями, обновляет
+  `os.environ` в текущем процессе, пишет файл атомарно (`.env.tmp` →
+  `os.replace`) с заголовком-предупреждением. Возвращает список ключей,
+  значения которых изменились.
+- Значения с пробелами/кавычками/`#`/обратными слэшами записываются в
+  JSON-строке; при чтении такие строки декодируются.
+- `DEFAULTS` в `app_config.py` — значения по умолчанию и порядок ключей в файле.
+- `get_setting(key)` — `os.environ` → `DEFAULTS`; `env_flag(key, default)` —
+  булево (`1/true/yes/on`).
+
+## Секреты
+
+- Ключ внешней LLM (`oc_sk_...`) читается так: `LLM_EXTERNAL_API_KEY` из
+  `.env`/окружения; если пусто — файл `~/.opencode-token`
+  (`C:\Users\glyzinayu\.opencode-token`).
+- На `/settings` поле ключа отображается как пароль; при установленном ключе
+  поле пустое с подсказкой. В `GET /api/settings` сам ключ **не возвращается**
+  — только `llm_api_key_set` (bool) и `llm_api_key_source`
+  (`env` / `token_file` / `none`).
+- В `PUT /api/settings` можно передать `llm_api_key` (непустая строка —
+  сохранить в `.env`) или `clear_api_key: true` (удалить из `.env`, снова
+  использовать файл токена).
+
+## Настройки LLM
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `LLM_PROVIDER` | `external` | `external` (OpenCode Go), `deepseek` (DeepSeek API) или `local` (llama-server) |
+| `LLM_EXTERNAL_BASE_URL` | `https://opencode.ai/inference/openai/v1` | OpenAI-совместимый шлюз (только `.env`) |
+| `LLM_EXTERNAL_MODEL` | `opencode-go/deepseek-v4.1-flash` | Активная модель OpenCode Go |
+| `LLM_EXTERNAL_API_KEY` | пусто | Ключ OpenCode Go (иначе `~/.opencode-token`) |
+| `LLM_DEEPSEEK_BASE_URL` | `https://api.deepseek.com/v1` | Base URL DeepSeek API (только `.env`) |
+| `LLM_DEEPSEEK_MODEL` | `deepseek-chat` | Модель DeepSeek (`deepseek-chat`/`deepseek-reasoner`) |
+| `LLM_DEEPSEEK_API_KEY` | пусто | Ключ DeepSeek API |
+| `LLM_MODELS` | `["opencode-go/deepseek-v4.1-flash"]` | Устаревший JSON-список моделей (блок «Модели LLM» из UI удалён) |
+| `LLM_LOCAL_BASE_URL` | `http://127.0.0.1:8080/v1` | Локальный llama-server |
+| `LLM_LOCAL_MODEL` | `qwen2.5-3b-instruct` | Локальная модель |
+| `LLM_LOCAL_API_KEY` | `sk-no-key-required` | Заглушка ключа для OpenAI-клиента |
+| `LLAMA_SERVER_BIN` | путь к `llama-server.exe` | Бинарь локальной LLM |
+| `LLAMA_MODEL_PATH` | путь к `.gguf` | Файл модели |
+| `LLAMA_PORT` | `8080` | Порт |
+| `LLAMA_GPU_LAYERS` | `99` | `-ngl` |
+| `LLAMA_CONTEXT` | `4096` | `-c` |
+
+Список моделей на `/settings` редактируется в UI: добавление, переименование
+(если переименована активная модель — поля «Модель» обновляются), удаление,
+кнопка «В поле „Модель“». При сохранении список уходит как `llm_models` и
+хранится в `LLM_MODELS` JSON-строкой.
+
+## Настройки агента и воркера
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `LLM_TIMEOUT` | `120` | Таймаут запроса к LLM, с |
+| `LLM_TEMPERATURE` | `0.1` | Температура |
+| `LLM_MAX_STEPS` | `6` | Максимум шагов агентного цикла |
+| `LLM_CIRCUIT_THRESHOLD` | `3` | Сколько ошибок подряд открывает breaker |
+| `LLM_CIRCUIT_COOLDOWN` | `30` | Пауза breaker, с |
+| `LLM_POLL_INTERVAL` | `2` | Интервал опроса очереди воркером, с |
+| `ALLOW_RESTART` | `0` | Разрешить инструменту `restart_service` реальный `pm2 restart` |
+| `AUTO_REINDEX_AFTER_INCIDENT` | `0` | Авто-знания из инцидентов: писать `knowledge/<service>/incidents.md` и отложенно переиндексировать RAG (по умолчанию выключено из-за риска prompt injection) |
+| `INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS` | `120` | Задержка/окно коалесcинга переиндексации после серии инцидентов, с |
+| `AUTOSTART_WORKER` | `1` | Запускать AI Worker вместе с вебом (если нет в pm2) |
+| `AUTOSTART_LLM` | `1` | Запускать llama-server при `LLM_PROVIDER=local` |
+| `AI_REQUESTS_LOG` | `<root>/data/ai_requests.jsonl` | Журнал запросов LLM |
+| `LOGS_DIR` | `<root>/logs` | Каталог логов для `get_recent_logs` |
+
+## Настройки RAG
+
+| Ключ | По умолчанию |
+|---|---|
+| `RAG_KNOWLEDGE_DIR` | `<root>/knowledge` |
+| `RAG_INDEX_DIR` | `<root>/data/index` |
+| `RAG_CHUNK_SIZE` | `400` |
+| `RAG_CHUNK_OVERLAP` | `80` |
+| `RAG_EMBED_MODEL` | `intfloat/multilingual-e5-small` |
+| `RAG_RERANK_MODEL` | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` |
+| `RAG_DEVICE` | `cpu` |
+| `RAG_BM25_TOPK` | `10` |
+| `RAG_VECTOR_TOPK` | `10` |
+| `RAG_RERANK_CANDIDATES` | `10` |
+| `RAG_FINAL_TOPK` | `3` |
+| `RAG_RRF_K` | `60` |
+
+`INDEX_AFFECTING_KEYS = (RAG_EMBED_MODEL, RAG_CHUNK_SIZE, RAG_CHUNK_OVERLAP,
+RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого из них через
+`/settings` индекс требует пересборки, и она запускается автоматически.
+
+## Что происходит при сохранении из `/settings`
+
+`PUT /api/settings`:
+1. Валидирует значения: `LLM_PROVIDER` ∈ {`external`, `local`}; целочисленные
+   и дробные ключи должны быть числами (> 0, кроме `RAG_CHUNK_OVERLAP`);
+   булевы (`ALLOW_RESTART`, `AUTOSTART_WORKER`, `AUTOSTART_LLM`) приводятся к
+   `1`/`0`; `llm_models` очищается от пустых и дубликатов.
+2. `save_settings(updates)` — пишет `.env`, обновляет `os.environ`.
+3. `rag.cache.invalidate_cache()` — сброс загруженного RAG-конвейера.
+4. `ProcessManager._refresh_llm_process()` — пересобирает команду
+   `llama_server` из новых путей/порта (если процесс не запущен).
+5. `ProcessManager.restart_ai_worker()` — перезапуск AI Worker, чтобы он
+   перечитал `.env` (managed-процесс или `pm2 restart ai_worker`).
+6. Если среди изменённых ключей есть `INDEX_AFFECTING_KEYS` — в фоне
+   запускается плагин `rag_index`; в ответе возвращается `reindex_job`
+   (или активная задача при 409).
+7. Ответ: `changed`, `settings` (новый снимок без секрета), `restart_worker`,
+   `reindex_job`, `embed_model_changed`.
+
+Веб-приложение читает большинство настроек динамически (через `get_setting`
+или новые экземпляры `AiConfig`/`RagConfig`), поэтому изменения применяются
+в текущем процессе сразу; воркер получает их после перезапуска.
+
+## Безопасность веб-консоли
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `APP_TOKEN` | пусто | Токен доступа к веб-консоли. Пусто + loopback = без пароля; задан — требуется на все страницы/API (кроме `/health`, `/login`). Меняется только вручную в `.env`/окружении (не через UI) |
+| `APP_ALLOWED_HOSTS` | пусто | Дополнительные разрешённые значения `Host` через запятую (loopback добавляется всегда) |
+
+- Заголовок `Host` проверяется всегда: принимаются только loopback (`127.0.0.1`,
+  `localhost`, `::1`), `testserver` и `APP_ALLOWED_HOSTS` — защита от DNS rebinding.
+- Для изменяющих запросов проверяются `Origin` и `Sec-Fetch-Site` (только
+  same-origin) — защита от CSRF.
+- Токен принимается как `Authorization: Bearer`, `Authorization: Basic`
+  (пароль/логин = токен), `X-API-Token` или cookie `app_token` (ставится формой
+  `/login`, `HttpOnly; SameSite=Strict`). Выход — `/logout`.
+- Запуск `run.py --host <не-loopback>` без `APP_TOKEN` запрещён (код выхода 2).
+- `LLM_EXTERNAL_BASE_URL`, `APP_TOKEN`, `APP_ALLOWED_HOSTS` нельзя изменить через
+  `PUT /api/settings` (400) — только вручную в `.env`: смена base URL отправила
+  бы Bearer-ключ на произвольный хост.
+- Смена путей `LLAMA_SERVER_BIN`, `LLAMA_MODEL_PATH`, `RAG_KNOWLEDGE_DIR`,
+  `RAG_INDEX_DIR` в UI требует подтверждения и пишется в аудит.
+- Аудит действий — `data/audit.jsonl` (append-only): вход/выход, изменения
+  настроек (список ключей, без значений), CRUD сервисов, start/stop/restart.
+
+## Очередь и ретраи AI Worker
+
+| Ключ | По умолчанию | Описание |
+|---|---|---|
+| `LLM_LEASE_SECONDS` | `300` | Lease инцидента в `analyzing`; heartbeat продлевает `claimed_at` |
+| `LLM_MAX_ATTEMPTS` | `3` | Максимум попыток разбора до терминального `failed` |
+| `LLM_RETRY_BACKOFF` | `10` | Базовая пауза перед повтором, с (экспоненциально: base·2^(attempt-1)) |
+| `LLM_MAX_RETRIES` | `2` | Ретраи временных ошибок LLM внутри шага (408/409/425/429/5xx, таймауты) |
+| `LLM_CONNECT_TIMEOUT` | `5` | Таймаут подключения к LLM, с |
+| `LLM_MAX_OUTPUT_TOKENS` | `1024` | `max_tokens` на ответ LLM |
+| `LLM_MAX_PROMPT_TOKENS` | `0` | Бюджет контекста (≈4 символа/токен); `0` — авто: для `local` = `LLAMA_CONTEXT - LLM_MAX_OUTPUT_TOKENS - 512`, для внешних — 12000. Для `local` значения больше окна отклоняются при сохранении |
+| `LLM_TOTAL_TIMEOUT` | `600` | Общий дедлайн агентного цикла на инцидент, с |
+| `LLM_PROBE_CACHE_TTL` | `15` | TTL кэша проверки доступности LLM (`/ready`, `probe_llm`) |
+| `AI_REQUESTS_LOG_MAX_BYTES` | `5242880` | Ротация `data/ai_requests.jsonl` (→ `.1`) |
+| `ALLOW_RESTART_SERVICES` | пусто | Allowlist сервисов для `restart_service` через запятую; пусто — все зарегистрированные (при `ALLOW_RESTART=1`) |
+
+## Прочие переменные окружения
+
+- `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`,
+  `SENTRY_TRACES_SAMPLE_RATE` — Sentry (без DSN выключен);
+- `DB_PATH` — путь к SQLite (по умолчанию `data/app.db`);
+- `PYTHON_BIN` / `DUMP_INTERVAL` — legacy pm2/супервизор;
+- `PROMETHEUS_BIN` — legacy-скрипты Prometheus;
+- `LLM_PROVIDER` можно задать и переменной окружения — она имеет приоритет над
+  `.env` (как и любые переменные, уже присутствующие в окружении при старте).

@@ -1,0 +1,25 @@
+services:
+  manager:
+    build: .
+    image: manager_services:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # контейнер слушает 0.0.0.0, поэтому run.py требует токен
+      APP_TOKEN: "${APP_TOKEN:-change-me-token}"
+      # LLM_PROVIDER=external (в контейнере нет локального llama-server)
+      LLM_PROVIDER: "${LLM_PROVIDER:-external}"
+      AUTOSTART_WORKER: "${AUTOSTART_WORKER:-1}"
+    volumes:
+      # настройки и секреты (если файла нет — .env создаётся с умолчаниями)
+      - ./.env:/app/.env
+      # данные, логи и база знаний должны быть проброшены (persist + правки knowledge)
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./knowledge:/app/knowledge
+      # пользовательские плагины и инструменты агента (один файл = один класс)
+      - ./plugins:/app/plugins
+      - ./ai_tools:/app/ai_tools
+      # бинарники llama.cpp / prometheus (при необходимости)
+      - ./tools:/app/tools
+    restart: unless-stopped

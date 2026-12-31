@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block title %}{{ t('Плагины — МС') }}{% endblock %}
+{% block content %}
+<h1>{{ t('Плагины') }}</h1>
+<p class="muted">
+  {{ t('Функционал подключается автоматически из каталога ') }}<span class="mono">plugins/</span>{{ t(': новый файл-плагин появляется на этой странице и в API без правки веб-слоя.\n  Тяжёлые операции выполняются в фоне с прогрессом и защитой от повторного запуска.') }}
+</p>
+
+<div class="grid-2">
+{% for p in plugins %}
+  <div class="panel plugin-card" data-plugin="{{ p.name }}">
+    <h3>{{ p.title }} <span class="pill mono">{{ p.name }}</span></h3>
+    <p class="muted small">{{ p.description }}</p>
+    <form class="plugin-form" data-plugin="{{ p.name }}">
+      {% for param in p.params %}
+      <div class="field">
+        {% if param.type == 'bool' %}
+        <label style="display:flex;gap:8px;align-items:center;color:var(--text)">
+          <input type="checkbox" name="{{ param.name }}" data-type="bool" {% if param.default %}checked{% endif %}>
+          {{ param.label }}
+        </label>
+        {% else %}
+        <label for="p-{{ p.name }}-{{ param.name }}">{{ param.label }}{% if param.required %} *{% endif %}</label>
+        {% if param.type == 'select' %}
+        <select id="p-{{ p.name }}-{{ param.name }}" name="{{ param.name }}" data-type="select" style="width:100%">
+          {% for opt in param.options %}
+          <option value="{{ opt.value }}" {% if opt.value == param.default %}selected{% endif %}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+        {% elif param.type == 'text' %}
+        <textarea id="p-{{ p.name }}-{{ param.name }}" name="{{ param.name }}" data-type="text" rows="3" style="width:100%">{{ param.default or '' }}</textarea>
+        {% elif param.type in ('int', 'float') %}
+        <input id="p-{{ p.name }}-{{ param.name }}" type="number" step="{{ '1' if param.type == 'int' else 'any' }}"
+               name="{{ param.name }}" data-type="{{ param.type }}" value="{{ param.default if param.default is not none else '' }}" style="width:100%">
+        {% else %}
+        <input id="p-{{ p.name }}-{{ param.name }}" type="text" name="{{ param.name }}" data-type="str" value="{{ param.default or '' }}" style="width:100%">
+        {% endif %}
+        {% if param.help %}<div class="help muted small">{{ param.help }}</div>{% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+      <div class="toolbar" style="margin-bottom:0">
+        <button type="submit">{{ t('Запустить') }}</button>
+        <span class="muted small plugin-status"></span>
+      </div>
+    </form>
+    <div class="plugin-job" id="job-{{ p.name }}" style="margin-top:10px"></div>
+  </div>
+{% endfor %}
+</div>
+
+<script>
+const pluginNames = {{ plugins | map(attribute='name') | list | tojson }};
+const jobSnapshots = {};
+
+function jobSignature(job) {
+  return [job.id, job.status, Math.round(job.progress || 0), job.message || '',
+          job.error || '', job.status === 'done' ? JSON.stringify(job.result || null) : ''].join('|');
+}
+
+function renderPluginJob(name, job) {
+  const el = document.getElementById('job-' + name);
+  if (!el || !job) return;
+  // Если состояние задачи не изменилось — не перерисовываем: иначе
+  // прокрутка чёрного блока с результатом каждый раз сбрасывается наверх.
+  const sig = jobSignature(job);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+
+  const cls = job.status === 'done' ? 'b-done' : (job.status === 'error' ? 'b-failed' : 'b-running');
+  let html = '<div class="job-head"><span class="badge ' + cls + '">' + esc(job.status) + '</span>' +
+    '<span class="muted small">' + esc(job.message || '') + '</span>' +
+    '<span class="spacer" style="flex:1"></span><span class="small mono">' + Math.round(job.progress || 0) + '%</span></div>' +
+    '<div class="progress" style="margin:6px 0"><div style="width:' + (job.progress || 0) + '%"></div></div>';
+  if (job.status === 'error') {
+    html += '<div class="result-json" style="border-color:var(--bad)">' + esc(job.error || 'ошибка') + '</div>';
+  } else if (job.status === 'done' && job.result != null) {
+    html += '<div class="result-json">' + esc(JSON.stringify(job.result, null, 2)) + '</div>';
+  }
+  el.innerHTML = html;
+}
+
+// При старте подгружаем последнюю задачу по каждому плагину.
+async function pollJobs() {
+  try {
+    const resp = await fetch('/api/jobs?limit=50');
+    if (!resp.ok) return;
+    const list = await resp.json();
+    const latest = {};
+    list.forEach(function (job) { if (!latest[job.kind]) latest[job.kind] = job; });
+    pluginNames.forEach(function (name) {
+      const job = latest[name];
+      if (!job) return;
+      const prev = jobSnapshots[name];
+      renderPluginJob(name, job);
+      if (prev && prev.status !== job.status && (job.status === 'done' || job.status === 'error')) {
+        toast(job.title + ': ' + (job.status === 'done' ? tr('готово') : (job.error || tr('ошибка'))),
+              job.status === 'done' ? 'ok' : 'error');
+      }
+      jobSnapshots[name] = job;
+      const btn = document.querySelector('.plugin-form[data-plugin="' + name + '"] button[type=submit]');
+      if (btn) btn.disabled = (job.status === 'running' || job.status === 'queued');
+    });
+  } catch (e) { /* ignore */ }
+}
+
+document.querySelectorAll('.plugin-form').forEach(function (form) {
+  form.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    const name = form.getAttribute('data-plugin');
+    const params = {};
+    form.querySelectorAll('[name]').forEach(function (input) {
+      const type = input.getAttribute('data-type');
+      if (type === 'bool') params[input.name] = input.checked;
+      else if (type === 'int') params[input.name] = input.value === '' ? null : parseInt(input.value, 10);
+      else if (type === 'float') params[input.name] = input.value === '' ? null : parseFloat(input.value);
+      else params[input.name] = input.value;
+    });
+    const status = form.querySelector('.plugin-status');
+    status.textContent = 'Запускаю…';
+    try {
+      const resp = await fetch('/api/plugins/' + encodeURIComponent(name) + '/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ params: params })
+      });
+      const data = await resp.json().catch(function () { return {}; });
+      status.textContent = '';
+      if (resp.status === 409) {
+        toast('Уже выполняется: ' + ((data.detail && data.detail.message) || ''), '');
+      } else if (!resp.ok) {
+        toast('Ошибка: ' + (data.detail || resp.status), 'error');
+      } else {
+        toast('Задача запущена: ' + data.title, 'ok');
+        pollJobs();
+      }
+    } catch (e) {
+      status.textContent = '';
+      toast('Ошибка сети: ' + e, 'error');
+    }
+  });
+});
+
+pollJobs();
+setInterval(pollJobs, 900);
+</script>
+{% endblock %}

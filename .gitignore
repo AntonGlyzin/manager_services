@@ -26,3 +26,10 @@ node_modules/
 # окружение
 .env
 .venv/
+
+# audit log
+data/audit.jsonl
+data/audit.jsonl.1
+
+# pytest
+.pytest_cache/

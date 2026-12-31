@@ -75,13 +75,10 @@ apps.push({
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
-    LLM_BASE_URL: process.env.LLM_BASE_URL || 'http://127.0.0.1:8080/v1',
-    LLM_MODEL: process.env.LLM_MODEL || 'qwen2.5-3b-instruct',
-    LLM_MAX_STEPS: process.env.LLM_MAX_STEPS || '6',
-    ALLOW_RESTART: process.env.ALLOW_RESTART || '0',
+    // LLM-провайдер, модель и ключ читаются из .env (страница /settings)
     SENTRY_DSN: process.env.SENTRY_DSN || '',
     SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT || 'local',
-    SENTRY_RELEASE: process.env.SENTRY_RELEASE || 'manager_services@0.4.0',
+    SENTRY_RELEASE: process.env.SENTRY_RELEASE || 'manager_services@0.5.0',
   },
 });
 
@@ -108,10 +105,10 @@ apps.push({
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
-    LLM_HEALTH_URL: process.env.LLM_HEALTH_URL || 'http://127.0.0.1:8080/health',
+    // Настройки LLM/RAG читаются из .env (страница /settings)
     SENTRY_DSN: process.env.SENTRY_DSN || '',
     SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT || 'local',
-    SENTRY_RELEASE: process.env.SENTRY_RELEASE || 'manager_services@0.4.0',
+    SENTRY_RELEASE: process.env.SENTRY_RELEASE || 'manager_services@0.5.0',
   },
 });
 

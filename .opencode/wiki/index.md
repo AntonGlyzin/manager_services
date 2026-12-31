@@ -16,6 +16,8 @@ lastReviewed: 2026-12-27
 - [[entities/rag-pipeline]] — RAG-конвейер Недели 2 (чанки → поиск → реранкинг → оценка).
 - [[entities/ai-worker]] — AI Worker и слой данных Недели 3 (SQLite + агент + LLM).
 - [[entities/web-api]] — FastAPI-дашборд, REST API и SQLAdmin Недели 4.
+- [[entities/web-console]] — веб-консоль v0.5: единый запуск, pm2-monit, плагины, сбор логов из кода, настройки LLM/RAG.
+- `docs/` — пользовательская и техническая документация (архитектура, быстрый старт, веб-консоль, сервисы/логи, RAG, AI/LLM, плагины, настройки, API, эксплуатация).
 - [[concepts/log-injection-sitecustomize]] — как plain-text-сервисы становятся JSONL без правки кода.
 - [[concepts/process-supervision-pm2]] — почему pm2, а не supervisord, под Windows.
 - [[concepts/rag-basics]] — RAG с нуля: зачем knowledge/, chunks.jsonl, golden set и что значат метрики.

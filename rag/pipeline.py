@@ -1,18 +1,23 @@
 """RagPipeline — единая точка входа: сборка индекса и поиск.
 
-Индекс строит и держит именно этот слой (в дальнейшем — AI Worker, п.6).
+Индекс строит и держит именно этот слой (также используется AI Worker).
 FastAPI не ходит в индекс напрямую, а получает результаты воркера.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
-from typing import List, Optional
+from pathlib import Path
+from typing import Callable, List, Optional
 
 from .chunking import Chunk, build_chunks
 from .config import RagConfig
 from .hybrid import rrf_fuse
+
+# Функция прогресса: (доля 0..1, текст сообщения).
+ProgressFn = Callable[[float, str], None]
 
 
 @dataclass
@@ -58,48 +63,88 @@ class RagPipeline:
         self._bm25 = BM25Index([c.text for c in self.chunks])
 
     # --- сборка и персистенция ---
-    def build(self) -> int:
-        """Построить индекс из каталога знаний и сохранить его. Возвращает число чанков."""
+    def build(self, progress: Optional[ProgressFn] = None) -> int:
+        """Построить индекс из каталога знаний и сохранить его.
+
+        Args:
+            progress: необязательный колбэк ``(доля 0..1, сообщение)``.
+
+        Returns:
+            Число проиндексированных чанков.
+        """
+        def report(frac: float, msg: str) -> None:
+            if progress is not None:
+                progress(max(0.0, min(1.0, frac)), msg)
+
+        report(0.02, "Читаю корпус знаний…")
         self.chunks = build_chunks(self.config)
         if not self.chunks:
             raise RuntimeError(
                 f"корпус пуст: нет markdown-файлов в {self.config.knowledge_dir}"
             )
-        vectors = self.embedder.embed_passages([c.text for c in self.chunks])
+
+        report(0.08, f"Найдено чанков: {len(self.chunks)}. Считаю эмбеддинги…")
+
+        def on_batch(done: int, total: int) -> None:
+            # 0.08..0.88 — эмбеддинги
+            frac = 0.08 + 0.80 * (done / max(total, 1))
+            report(frac, f"Эмбеддинги: {done}/{total}")
+
+        vectors = self.embedder.embed_passages(
+            [c.text for c in self.chunks],
+            batch_size=32,
+            progress=on_batch,
+        )
         from .vector_store import VectorStore
 
+        report(0.90, "Собираю векторный и BM25 индексы…")
         self._vstore = VectorStore(vectors)
         self._build_bm25()
+        report(0.95, "Сохраняю индекс на диск…")
         self.save(vectors)
+        report(1.0, f"Индекс собран: чанков = {len(self.chunks)}")
         return len(self.chunks)
 
     def save(self, vectors) -> None:
-        """Сохранить чанки (JSONL) и векторы (.npy) на диск."""
+        """Сохранить чанки (JSONL) и векторы (.npy) атомарно под файловым локом."""
         cfg = self.config
-        cfg.index_dir.mkdir(parents=True, exist_ok=True)
-        with cfg.chunks_path.open("w", encoding="utf-8") as fh:
-            for c in self.chunks:
-                fh.write(json.dumps(c.to_dict(), ensure_ascii=False) + "\n")
-        from .vector_store import save_vectors
+        from .index_lock import index_lock
 
-        save_vectors(cfg.vectors_path, vectors)
+        with index_lock(cfg.index_dir):
+            cfg.index_dir.mkdir(parents=True, exist_ok=True)
+            tmp_chunks = cfg.chunks_path.with_suffix(".jsonl.tmp")
+            with tmp_chunks.open("w", encoding="utf-8") as fh:
+                for c in self.chunks:
+                    fh.write(json.dumps(c.to_dict(), ensure_ascii=False) + "\n")
+            tmp_vectors = cfg.vectors_path.with_suffix(".npy.tmp")
+            # numpy сам добавит .npy, если расширение не .npy — поэтому пишем
+            # через файловый объект и подменяем оба файла после успешной записи.
+            with tmp_vectors.open("wb") as fh:
+                import numpy as np
+
+                np.save(fh, np.asarray(vectors, dtype="float32"))
+            os.replace(tmp_chunks, cfg.chunks_path)
+            os.replace(tmp_vectors, cfg.vectors_path)
 
     def load(self) -> int:
         """Загрузить индекс с диска. Возвращает число чанков."""
         cfg = self.config
-        if not cfg.chunks_path.exists():
-            raise FileNotFoundError(
-                f"индекс не найден: {cfg.chunks_path}. Сначала: python scripts/rag_index.py"
-            )
-        self.chunks = []
-        with cfg.chunks_path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line:
-                    self.chunks.append(Chunk.from_dict(json.loads(line)))
-        from .vector_store import VectorStore, load_vectors
+        from .index_lock import index_lock
 
-        self._vstore = VectorStore(load_vectors(cfg.vectors_path))
+        with index_lock(cfg.index_dir):
+            if not cfg.chunks_path.exists():
+                raise FileNotFoundError(
+                    f"индекс не найден: {cfg.chunks_path}. Сначала соберите индекс в разделе «Плагины»."
+                )
+            self.chunks = []
+            with cfg.chunks_path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line:
+                        self.chunks.append(Chunk.from_dict(json.loads(line)))
+            from .vector_store import VectorStore, load_vectors
+
+            self._vstore = VectorStore(load_vectors(cfg.vectors_path))
         self._build_bm25()
         return len(self.chunks)
 
@@ -131,3 +176,16 @@ class RagPipeline:
         return [
             SearchResult(self.chunks[i], s, "rerank") for i, s in reranked[:top_k]
         ]
+
+    def index_meta(self) -> dict:
+        """Краткая информация об индексе для интерфейса."""
+        cfg = self.config
+        return {
+            "index_dir": str(cfg.index_dir),
+            "knowledge_dir": str(cfg.knowledge_dir),
+            "chunks_exists": cfg.chunks_path.exists(),
+            "vectors_exists": cfg.vectors_path.exists(),
+            "chunks_mtime": (
+                cfg.chunks_path.stat().st_mtime if cfg.chunks_path.exists() else None
+            ),
+        }

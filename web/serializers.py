@@ -1,0 +1,68 @@
+"""Сериализация ORM-сущностей в JSON-словари для API и страниц."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from db.models import Incident, Service
+
+
+def iso(dt: Optional[datetime]) -> Optional[str]:
+    """ISO-строка даты или None."""
+    return dt.isoformat() if dt else None
+
+
+def fmt_dt(value) -> str:
+    """Формат даты для HTML-страниц."""
+    if not value:
+        return "—"
+    try:
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:  # noqa: BLE001
+        return str(value)
+
+
+def service_to_dict(svc: Service, knowledge: Optional[dict] = None) -> dict:
+    """Представление сервиса для REST API."""
+    return {
+        "id": svc.id,
+        "name": svc.name,
+        "status": svc.status,
+        "source_path": svc.source_path or "",
+        "logging_type": svc.logging_type or "python_logging",
+        "start_command": svc.start_command or "",
+        "autostart": bool(svc.autostart),
+        "mode": svc.mode or "managed",
+        "health_url": svc.health_url or "",
+        "last_heartbeat_at": iso(svc.last_heartbeat_at),
+        "last_restart_at": iso(svc.last_restart_at),
+        **(knowledge or {}),
+    }
+
+
+def incident_to_dict(inc: Incident, *, with_analyses: bool = True) -> dict:
+    """Представление инцидента (с анализами ИИ) для REST API."""
+    data = {
+        "id": inc.id,
+        "service": inc.service.name if inc.service else None,
+        "summary": inc.summary,
+        "status": inc.status,
+        "created_at": iso(inc.created_at),
+        "resolved_at": iso(inc.resolved_at),
+    }
+    if with_analyses:
+        data["analyses"] = [
+            {
+                "id": a.id,
+                "ai_status": a.ai_status,
+                "root_cause": a.root_cause,
+                "recommendation": a.recommendation,
+                "tokens_used": a.tokens_used,
+                "steps": a.steps,
+                "error": a.error,
+                "created_at": iso(a.created_at),
+            }
+            for a in inc.analyses
+        ]
+    return data

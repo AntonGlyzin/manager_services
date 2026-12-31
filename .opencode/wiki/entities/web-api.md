@@ -52,3 +52,28 @@ AI Worker (pm2, `--loop`) подхватывает → агентный цикл
 
 Наблюдаемость (`/health`, `/ready`, `/metrics`, `/stats`) — см.
 [[concepts/service-observability]]. См. также: [[entities/ai-worker]], [[entities/rag-pipeline]].
+
+## Расширение v0.5
+
+Страницы `/`, `/plugins`, `/settings`, `/tools` и новые API (`/api/services`
+CRUD, `/api/jobs`, `/api/processes`, `/api/logs/{name}`, `/api/tools`,
+`/api/settings`) описаны в [[entities/web-console]]. Дашборд `/` теперь
+в стиле pm2 monit; `/admin` (SQLAdmin) сохраняется и показывает новые поля
+`source_path` / `logging_type`.
+
+## Архитектура веб-слоя (рефакторинг 2026-12-31)
+
+- `web/app.py` — тонкая совместимая обёртка: `app = create_app()`, реэкспорт
+  `get_process_manager` и `get_session` для тестов/uvicorn.
+- `web/factory.py` — `create_app(container=None)`: lifespan, middleware,
+  роутеры, SQLAdmin, обработчики ошибок; `web/container.py` — composition root
+  (`AppContainer`), `web/deps.py` — зависимости FastAPI.
+- `web/routers/` — `auth`, `monitoring`, `services`, `incidents`, `processes`,
+  `plugins`, `settings`, `tools`, `pages`; роутеры не содержат бизнес-логику.
+- `application/` — use cases (`ServiceCatalog`, `IncidentService`,
+  `ProcessService`, `SettingsService`, `PluginRunner`, `ToolCatalog`).
+- `db/repositories/` — `ServiceRepository`, `IncidentRepository`;
+  `domain/errors.py` + `web/errors.py` — доменные ошибки → HTTP.
+- `settings/` — единая схема настроек (`schema.py`) и `SettingsStore`
+  (`store.py`); `app_config.py` — совместимый фасад, из которого
+  генерируются валидация, payload и поля формы `/settings`.

@@ -1,0 +1,315 @@
+{% extends "base.html" %}
+{% block title %}Настройки — МС{% endblock %}
+{% block content %}
+<h1>Настройки</h1>
+<p class="muted">
+  Настройки сохраняются в <span class="mono">.env</span> проекта и применяются сразу:
+  AI Worker перезапускается, кэш RAG сбрасывается. При смене модели эмбеддингов
+  или параметров чанкинга переиндексация запускается автоматически.
+</p>
+
+<form id="settings-form" onsubmit="return false">
+  <div class="grid-2">
+  {% for group in groups %}
+    <div class="panel" {% if group.provider %}data-provider="{{ group.provider }}"{% endif %}>
+      <h3>{{ group.title }}</h3>
+      {% for field in group.fields %}
+      <div class="field">
+        {% if field.type == 'bool' %}
+        <label class="checkbox-row" style="color:var(--text)">
+          <input type="checkbox" data-setting="{{ field.key }}" {% if field.value %}checked{% endif %}>
+          <span>{{ field.label }}</span>
+        </label>
+        {% else %}
+        <label for="set-{{ field.key }}">{{ field.label }}</label>
+        {% if field.type == 'select' %}
+        <select id="set-{{ field.key }}" data-setting="{{ field.key }}">
+          {% for opt in field.options %}
+          <option value="{{ opt.value }}" {% if opt.value == field.value %}selected{% endif %}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+        {% elif field.type in ('int', 'float') %}
+        <input id="set-{{ field.key }}" type="number" step="{{ '1' if field.type == 'int' else 'any' }}"
+               data-setting="{{ field.key }}" value="{{ field.value }}">
+        {% else %}
+        <input id="set-{{ field.key }}" type="text" data-setting="{{ field.key }}" value="{{ field.value }}">
+        {% endif %}
+        {% endif %}
+        {% if field.help %}<div class="help">{{ field.help }}</div>{% endif %}
+      </div>
+      {% endfor %}
+
+      {% if group.id == 'telegram' %}
+      <div class="field">
+        <label for="set-telegram-token">Токен Telegram-бота</label>
+        <input id="set-telegram-token" type="password" name="telegram_bot_token" autocomplete="off"
+               placeholder="{% if telegram_bot_token_set %}токен установлен, оставьте пустым чтобы не менять{% else %}вставьте токен от @BotFather{% endif %}">
+        {% if telegram_bot_token_set %}
+        <label class="checkbox-row" style="color:var(--text)">
+          <input type="checkbox" id="clear-telegram-token">
+          <span>удалить токен из .env</span>
+        </label>
+        {% endif %}
+        <div class="help">Хранится в <span class="mono">.env</span> (TELEGRAM_BOT_TOKEN), в API не раскрывается.</div>
+        <div style="margin-top:8px">
+          <button type="button" id="btn-telegram-test" class="secondary small">Проверить Telegram</button>
+          <span id="telegram-test-status" class="small muted"></span>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if group.provider == 'external' %}
+      <div class="field">
+        <label for="set-api-key">API-ключ OpenCode Go</label>
+        <input id="set-api-key" type="password" name="llm_api_key" autocomplete="off"
+               placeholder="{% if api_key_set %}ключ установлен ({{ api_key_source }}), оставьте пустым чтобы не менять{% else %}вставьте ключ oc_sk_...{% endif %}">
+        <div class="help">
+          По умолчанию берётся из <span class="mono">~/.opencode-token</span>;
+          при сохранении записывается в <span class="mono">.env</span>.
+        </div>
+        {% if api_key_set %}
+        <label class="checkbox-row" style="color:var(--text)">
+          <input type="checkbox" id="clear-api-key">
+          <span>удалить ключ из .env (снова использовать ~/.opencode-token)</span>
+        </label>
+        {% endif %}
+      </div>
+      {% elif group.provider == 'deepseek' %}
+      <div class="field">
+        <label for="set-deepseek-api-key">API-ключ DeepSeek</label>
+        <input id="set-deepseek-api-key" type="password" name="llm_deepseek_api_key" autocomplete="off"
+               placeholder="{% if deepseek_api_key_set %}ключ установлен, оставьте пустым чтобы не менять{% else %}вставьте ключ DeepSeek API{% endif %}">
+        <div class="help">Хранится в <span class="mono">.env</span> (LLM_DEEPSEEK_API_KEY).</div>
+        {% if deepseek_api_key_set %}
+        <label class="checkbox-row" style="color:var(--text)">
+          <input type="checkbox" id="clear-deepseek-api-key">
+          <span>удалить ключ DeepSeek из .env</span>
+        </label>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+
+  <div class="toolbar" style="margin-top:16px">
+    <button type="submit" id="btn-save-settings">Сохранить настройки</button>
+    <span class="muted small" id="save-status"></span>
+  </div>
+</form>
+
+<div class="panel" id="save-result" style="display:none">
+  <h3>Результат применения</h3>
+  <div id="save-result-body"></div>
+</div>
+
+<div class="panel">
+  <h3>RAG-индекс</h3>
+  <div class="muted small mono" id="rag-status">—</div>
+  <div class="toolbar" style="margin-bottom:0">
+    <button type="button" class="secondary" id="btn-reindex-settings">Переиндексировать RAG сейчас</button>
+    <span class="muted small" id="reindex-status"></span>
+  </div>
+  <div id="reindex-job"></div>
+</div>
+
+<script>
+// ---------- показ полей выбранного провайдера ----------
+function applyProviderVisibility() {
+  const providerEl = document.querySelector('[data-setting="LLM_PROVIDER"]');
+  const provider = providerEl ? providerEl.value : 'external';
+  document.querySelectorAll('.panel[data-provider]').forEach(function (panel) {
+    panel.style.display = panel.getAttribute('data-provider') === provider ? '' : 'none';
+  });
+}
+document.addEventListener('change', function (ev) {
+  if (ev.target && ev.target.getAttribute &&
+      ev.target.getAttribute('data-setting') === 'LLM_PROVIDER') {
+    applyProviderVisibility();
+  }
+});
+applyProviderVisibility();
+
+// ---------- начальные значения (для подтверждения опасных изменений) ----------
+const settingsForm = document.getElementById('settings-form');
+const initialSettings = {};
+if (settingsForm) {
+  settingsForm.querySelectorAll('[data-setting]').forEach(function (el) {
+    const key = el.getAttribute('data-setting');
+    initialSettings[key] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+}
+const DANGEROUS_KEYS = ['LLAMA_SERVER_BIN', 'LLAMA_MODEL_PATH', 'RAG_KNOWLEDGE_DIR', 'RAG_INDEX_DIR'];
+const DANGEROUS_LABELS = {
+  LLAMA_SERVER_BIN: 'путь к llama-server (исполняемый файл)',
+  LLAMA_MODEL_PATH: 'путь к файлу модели',
+  RAG_KNOWLEDGE_DIR: 'каталог знаний RAG',
+  RAG_INDEX_DIR: 'каталог индекса RAG'
+};
+
+function collectSettingsPayload() {
+  const settings = {};
+  document.querySelectorAll('[data-setting]').forEach(function (el) {
+    const key = el.getAttribute('data-setting');
+    if (el.type === 'checkbox') settings[key] = el.checked;
+    else settings[key] = el.value;
+  });
+  const extKey = document.getElementById('set-api-key');
+  const dsKey = document.getElementById('set-deepseek-api-key');
+  const tgKey = document.getElementById('set-telegram-token');
+  const clearExt = document.getElementById('clear-api-key');
+  const clearDs = document.getElementById('clear-deepseek-api-key');
+  const clearTg = document.getElementById('clear-telegram-token');
+  return {
+    settings: settings,
+    llm_api_key: (extKey && extKey.value) || null,
+    clear_api_key: !!(clearExt && clearExt.checked),
+    llm_deepseek_api_key: (dsKey && dsKey.value) || null,
+    clear_deepseek_api_key: !!(clearDs && clearDs.checked),
+    telegram_bot_token: (tgKey && tgKey.value) || null,
+    clear_telegram_bot_token: !!(clearTg && clearTg.checked)
+  };
+}
+
+function renderJobProgress(container, job) {
+  if (!job) { container.innerHTML = ''; container.dataset.sig = ''; return; }
+  // Не перерисовываем неизменившуюся задачу, чтобы не сбрасывать прокрутку результата.
+  const sig = [job.id, job.status, Math.round(job.progress || 0), job.message || '',
+               job.error || '', job.status === 'done' ? JSON.stringify(job.result || null) : ''].join('|');
+  if (container.dataset.sig === sig) return;
+  container.dataset.sig = sig;
+  const cls = job.status === 'done' ? 'b-done' : (job.status === 'error' ? 'b-failed' : 'b-running');
+  let html = '<div class="job-head"><span class="badge ' + cls + '">' + esc(job.status) + '</span>' +
+    '<span class="muted small">' + esc(job.message || '') + '</span>' +
+    '<span class="spacer" style="flex:1"></span><span class="small mono">' + Math.round(job.progress || 0) + '%</span></div>' +
+    '<div class="progress" style="margin:6px 0"><div style="width:' + (job.progress || 0) + '%"></div></div>';
+  if (job.status === 'error') {
+    html += '<div class="result-json" style="border-color:var(--bad)">' + esc(job.error || '') + '</div>';
+  } else if (job.status === 'done') {
+    html += '<div class="result-json">' + esc(JSON.stringify(job.result, null, 2)) + '</div>';
+  }
+  container.innerHTML = html;
+}
+
+function watchJob(jobId, container, onDone) {
+  const timer = setInterval(async function () {
+    try {
+      const resp = await fetch('/api/jobs/' + jobId);
+      if (!resp.ok) { clearInterval(timer); return; }
+      const job = await resp.json();
+      renderJobProgress(container, job);
+      if (job.status === 'done' || job.status === 'error') {
+        clearInterval(timer);
+        if (onDone) onDone(job);
+      }
+    } catch (e) { /* попробуем ещё раз */ }
+  }, 700);
+}
+
+document.getElementById('btn-save-settings').addEventListener('click', async function () {
+  const btn = this;
+  const payload = collectSettingsPayload();
+  const risky = DANGEROUS_KEYS.filter(function (key) {
+    return Object.prototype.hasOwnProperty.call(initialSettings, key) &&
+      String(payload.settings[key]) !== String(initialSettings[key]);
+  });
+  if (risky.length) {
+    const list = risky.map(function (k) { return '• ' + (DANGEROUS_LABELS[k] || k); }).join('\n');
+    if (!confirm('Вы меняете опасные параметры:\n' + list + '\n\nПродолжить? Действие будет записано в аудит-лог.')) return;
+  }
+  btn.disabled = true;
+  const status = document.getElementById('save-status');
+  status.textContent = 'Сохраняю…';
+  try {
+    const resp = await fetch('/api/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    if (!resp.ok) {
+      toast('Ошибка сохранения: ' + (data.detail || resp.status), 'error');
+      status.textContent = '';
+      return;
+    }
+    status.textContent = 'Сохранено';
+    toast('Настройки сохранены и применены', 'ok');
+    const box = document.getElementById('save-result');
+    box.style.display = 'block';
+    const body = document.getElementById('save-result-body');
+    const changed = (data.changed || []);
+    const restart = data.restart_worker || {};
+    body.innerHTML =
+      '<div class="small">Изменено параметров: <strong>' + changed.length + '</strong>' +
+      (changed.length ? ' (' + esc(changed.join(', ')) + ')' : '') + '</div>' +
+      '<div class="small" style="margin-top:6px">Перезапуск AI Worker: ' +
+      (restart.ok || restart.status === 'online' ? '<span class="badge b-done">ok</span>' : '<span class="badge b-failed">' + esc(restart.error || restart.detail || restart.status || 'не удалось') + '</span>') +
+      '</div>';
+    if (data.reindex_job) {
+      body.innerHTML += '<div class="small" style="margin-top:8px">Индекс требует пересборки — запущена переиндексация:</div><div id="save-reindex-job"></div>';
+      watchJob(data.reindex_job.id, document.getElementById('save-reindex-job'), function () { loadRagStatus(); });
+    }
+    // обновляем индикатор ключа без перезагрузки страницы
+    setTimeout(function () { location.reload(); }, data.reindex_job ? 60000 : 1500);
+  } catch (e) {
+    toast('Ошибка сети: ' + e, 'error');
+    status.textContent = '';
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function loadRagStatus() {
+  try {
+    const resp = await fetch('/api/settings');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    document.getElementById('rag-status').textContent = JSON.stringify(data.rag_index || {}, null, 2);
+  } catch (e) { /* ignore */ }
+}
+
+document.getElementById('btn-reindex-settings').addEventListener('click', async function () {
+  const status = document.getElementById('reindex-status');
+  status.textContent = 'Запускаю…';
+  try {
+    const resp = await fetch('/api/plugins/rag_index/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ params: {} })
+    });
+    const data = await resp.json().catch(function () { return {}; });
+    status.textContent = '';
+    if (resp.status === 409 && data.detail && data.detail.job) {
+      watchJob(data.detail.job.id, document.getElementById('reindex-job'), loadRagStatus);
+      toast('Переиндексация уже выполняется', '');
+    } else if (!resp.ok) {
+      toast('Ошибка: ' + (data.detail || resp.status), 'error');
+    } else {
+      watchJob(data.id, document.getElementById('reindex-job'), loadRagStatus);
+    }
+  } catch (e) { status.textContent = ''; toast('Ошибка сети: ' + e, 'error'); }
+});
+
+const tgTestBtn = document.getElementById('btn-telegram-test');
+if (tgTestBtn) {
+  tgTestBtn.addEventListener('click', async function () {
+    const statusEl = document.getElementById('telegram-test-status');
+    statusEl.textContent = 'Отправляю…';
+    try {
+      const resp = await fetch('/api/telegram/test', { method: 'POST' });
+      const data = await resp.json().catch(function () { return {}; });
+      if (resp.ok && data.ok) {
+        statusEl.textContent = 'Сообщение отправлено';
+        toast('Telegram: тестовое сообщение отправлено', 'ok');
+      } else {
+        const detail = (data && data.detail) || resp.status;
+        statusEl.textContent = 'Ошибка: ' + detail;
+        toast('Telegram: ' + detail, 'error');
+      }
+    } catch (e) {
+      statusEl.textContent = 'Ошибка сети: ' + e;
+      toast('Ошибка сети: ' + e, 'error');
+    }
+  });
+}
+
+loadRagStatus();
+</script>
+{% endblock %}
