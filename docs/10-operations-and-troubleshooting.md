@@ -258,22 +258,24 @@ AI Worker не запущен или не может опрашивать БД:
 - Если токену не хватает прав, включите вручную: *Settings → Pages → Build
   and deployment → Source: GitHub Actions*, затем перезапустите workflow.
 - Локально собрать и запушить сайт в `gh-pages`:
-  `.venv\Scripts\python.exe scripts\push_docs.py` (требует
-  `requirements-docs.txt`; `--build-only` — только собрать `site/`).
+  `scripts\push_docs.bat` (или `.venv\Scripts\python.exe scripts\push_docs.py`;
+  требует `requirements-docs.txt`; `--build-only` — только собрать `site/`).
 
 ### Сборка Windows exe
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
-# или .venv\Scripts\python.exe scripts\build_exe.py [--skip-icons] [--no-zip]
+```bat
+scripts\build_exe.bat
+@rem или .venv\Scripts\python.exe scripts\build_exe.py [--skip-icons] [--no-zip]
 ```
 
-Скрипт сам ставит `pyinstaller`/`pillow` при отсутствии, перегенерирует
+Скрипт сам ставит `pyinstaller`/`pillow`/`build` при отсутствии, перегенерирует
 иконки (`scripts/make_icons.py` — латинские `MC`, без tofu-глифов «??»),
-собирает `dist/manager_services.exe` и `dist/manager_services-windows.zip`
-(exe + `knowledge/` + `docs/` + `manager_client.py` + каталоги `plugins/`,
-`ai_tools/`). Если exe нужен без сети — заранее установите зависимости в
-`.venv` и запускайте с `--no-install`.
+собирает wheel клиента `dist/client/manager_client-*.whl`, затем
+`dist/manager_services.exe` и `dist/manager_services-windows.zip`
+(exe + `knowledge/` + `docs/` + wheel `manager_client` + каталоги `plugins/`,
+`ai_tools/`). В CI wheel дополнительно прикладывается к GitHub Release рядом
+с zip. Если exe нужен без сети — заранее установите зависимости в `.venv` и
+запускайте с `--no-install`.
 
 ### Админка `/admin`: белые кнопки / синяя боковая панель
 

@@ -9,7 +9,7 @@
 
 - **Три режима сервисов**: `managed` (процесс запускает консоль), `external`
   (health-check по URL) и `push` (сервис сам шлёт heartbeat/логи через
-  `manager_client.py`). Подробнее — [docs/04-services-and-logs.md](docs/04-services-and-logs.md).
+  пакет `manager-client`). Подробнее — [docs/04-services-and-logs.md](docs/04-services-and-logs.md).
 - **Сбор логов без правки кода**: `supervisor/sitecustomize.py` через
   `PYTHONPATH` превращает plain-text stdout/stderr в JSONL; для сервисов в
   режимах `external`/`push` логи принимаются по HTTP (`/api/services/<name>/logs`).
@@ -48,11 +48,11 @@
 - [Эксплуатация и диагностика](docs/10-operations-and-troubleshooting.md)
 
 Сайт документации: MkDocs (`mkdocs.yml`, тема Material). Сборка и публикация
-на GitHub Pages — `scripts/push_docs.py` (или `scripts/push_docs.ps1`):
+на GitHub Pages — `scripts\push_docs.bat` (или `scripts\push_docs.py`):
 
-```powershell
-.venv\Scripts\python.exe scripts\push_docs.py                # собрать и запушить gh-pages
-.venv\Scripts\python.exe scripts\push_docs.py --build-only   # только собрать site/
+```bat
+scripts\push_docs.bat                # собрать и запушить gh-pages
+scripts\push_docs.bat --build-only   # только собрать site/
 ```
 
 В CI (`.github/workflows/pages.yml`) сайт собирается и деплоится через
@@ -64,10 +64,12 @@ GitHub Actions; если Pages ещё не включены, workflow включ
 
 ## Быстрый старт
 
-```powershell
-# зависимости (один раз)
-powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
-# или вручную:
+```bat
+@rem зависимости (один раз)
+scripts\setup_env.bat
+@rem или с dev-зависимостями:
+scripts\setup_env.bat --dev
+@rem или вручную:
 python scripts\setup_env.py --dev
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
@@ -84,17 +86,23 @@ AI Worker (`AUTOSTART_WORKER=1`), локальная LLM при `LLM_PROVIDER=lo
 
 ### Сборка Windows exe
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
-# или:
+```bat
+scripts\build_exe.bat
+@rem или:
 .venv\Scripts\python.exe scripts\build_exe.py
 ```
 
-Скрипт при необходимости доустановит `pyinstaller`/`pillow`, перегенерирует
-иконки, соберёт `dist/manager_services.exe` по `manager_services.spec` и
-упакует `dist/manager_services-windows.zip` (exe + `knowledge/` + `docs/` +
-`manager_client.py` + каталоги `plugins/`, `ai_tools/`). Рядом с exe
-создаются рабочие каталоги `data/`, `logs/`, `.env`.
+Скрипт при необходимости доустановит `pyinstaller`/`pillow`/`build`,
+перегенерирует иконки, соберёт wheel push-клиента
+`dist/client/manager_client-*.whl`, `dist/manager_services.exe` по
+`manager_services.spec` и упакует `dist/manager_services-windows.zip` (exe +
+`knowledge/` + `docs/` + wheel `manager_client` + каталоги `plugins/`,
+`ai_tools/`). Рядом с exe создаются рабочие каталоги `data/`, `logs/`, `.env`.
+В CI wheel клиента дополнительно прикладывается к GitHub Release рядом с zip.
+
+Push-клиент для внешних сервисов — отдельный пакет `manager-client` (`client/`):
+`scripts\build_client.bat` собирает wheel, установка — `pip install
+manager_client-*.whl` в venv сервиса. Подробнее — `docs/04-services-and-logs.md`.
 
 ---
 
@@ -106,7 +114,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
 | `external` | Консоль периодически делает GET по `health_url`; процесс не запускает | Только `health_url` | После `SERVICE_HEALTH_FAILURES` неудач → `offline`, инцидент, Telegram |
 | `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` | Ничего, кроме имени (URL/путь не нужны) | Нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram |
 
-Для `push` удобно подключить `manager_client.py` (только stdlib):
+Для `push` подключите пакет `manager-client` (только stdlib, wheel в GitHub
+Releases и в архиве дистрибутива; исходники — `client/`):
+
+```bat
+pip install manager_client-*.whl
+```
 
 ```python
 from manager_client import ManagerClient
@@ -119,7 +132,7 @@ client.start()                            # heartbeat в фоне + stderr → �
 
 ```
 run.py                  # единая точка запуска: FastAPI + автозапуск процессов
-manager_client.py       # клиент push-сервисов: heartbeat + пересылка логов
+client/                 # пакет manager-client: клиент push-сервисов (heartbeat + логи)
 app_paths.py            # APP_DIR / RESOURCE_DIR (исходники vs PyInstaller)
 app_config.py           # совместимый фасад настроек над settings/
 settings/               # схема настроек (schema.py), .env/окружение (store.py, env.py)

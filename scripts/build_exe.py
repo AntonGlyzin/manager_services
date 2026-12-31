@@ -6,10 +6,11 @@
 
 Что делает:
 1. (опционально) перегенерирует иконки из scripts/make_icons.py;
-2. запускает PyInstaller по manager_services.spec;
-3. собирает dist/manager_services-windows/: exe, knowledge/, docs/,
-   пустые plugins/ и ai_tools/, а также manager_client.py для push-сервисов;
-4. (если не --no-zip) пакует всё в dist/manager_services-windows.zip.
+2. собирает wheel клиента dist/client/manager_client-*.whl (пакет client/);
+3. запускает PyInstaller по manager_services.spec;
+4. собирает dist/manager_services-windows/: exe, knowledge/, docs/,
+   пустые plugins/ и ai_tools/, а также wheel manager_client для push-сервисов;
+5. (если не --no-zip) пакует всё в dist/manager_services-windows.zip.
 """
 
 from __future__ import annotations
@@ -37,22 +38,33 @@ def _ensure_build_deps(auto_install: bool) -> None:
     """Проверить pyinstaller/pillow; при --no-install просто подсказать."""
     missing = [
         name
-        for name, module in (("pyinstaller", "PyInstaller"), ("pillow", "PIL"))
+        for name, module in (
+            ("pyinstaller", "PyInstaller"),
+            ("pillow", "PIL"),
+            ("build", "build"),
+        )
         if importlib.util.find_spec(module) is None
     ]
     if not missing:
         return
     if auto_install:
         print("Устанавливаю зависимости сборки:", ", ".join(missing))
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", *missing],
-            check=True,
-        )
+        pip_ok = subprocess.run(
+            [sys.executable, "-m", "pip", "--version"],
+            capture_output=True,
+            check=False,
+        ).returncode == 0
+        if pip_ok:
+            cmd = [sys.executable, "-m", "pip", "install", *missing]
+        else:
+            # venv, созданный через uv, может не содержать pip
+            cmd = ["uv", "pip", "install", "--python", sys.executable, *missing]
+        subprocess.run(cmd, check=True)
         return
     print(
         "Не хватает зависимостей сборки: "
         + ", ".join(missing)
-        + f"\nУстановите: {sys.executable} -m pip install pyinstaller pillow",
+        + f"\nУстановите: {sys.executable} -m pip install pyinstaller pillow build",
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -67,6 +79,35 @@ def _run_icons() -> bool:
     print("Генерирую иконки:", script)
     subprocess.run([sys.executable, str(script)], cwd=str(ROOT), check=True)
     return True
+
+
+def _build_client_wheel() -> Path:
+    """Собрать wheel пакета manager-client из client/ в dist/client."""
+    client_dir = ROOT / "client"
+    if not (client_dir / "pyproject.toml").is_file():
+        raise SystemExit(f"не найден пакет клиента: {client_dir}")
+    out_dir = ROOT / "dist" / "client"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("manager_client-*.whl"):
+        old.unlink()
+    print("Собираю wheel manager-client…")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "build",
+            "--wheel",
+            "--outdir",
+            str(out_dir),
+            str(client_dir),
+        ],
+        cwd=str(ROOT),
+        check=True,
+    )
+    wheels = sorted(out_dir.glob("manager_client-*.whl"))
+    if not wheels:
+        raise SystemExit("wheel manager-client не найден после сборки")
+    return wheels[-1]
 
 
 def _package(make_zip: bool = True) -> Path:
@@ -95,9 +136,10 @@ def _package(make_zip: bool = True) -> Path:
     # Пустые каталоги в zip не сохраняются — кладём .gitkeep.
     for empty_dir in ("plugins", "ai_tools"):
         (bundle / empty_dir / ".gitkeep").write_text("", encoding="utf-8")
-    client = ROOT / "manager_client.py"
-    if client.is_file():
-        shutil.copy2(client, bundle / client.name)
+    wheels = sorted((ROOT / "dist" / "client").glob("manager_client-*.whl"))
+    if not wheels:
+        raise SystemExit("не найден wheel manager-client в dist/client")
+    shutil.copy2(wheels[-1], bundle / wheels[-1].name)
     readme = ROOT / "README.md"
     if readme.is_file():
         shutil.copy2(readme, bundle / readme.name)
@@ -146,6 +188,7 @@ def main() -> int:
     spec = ROOT / "manager_services.spec"
     if not spec.is_file():
         raise SystemExit(f"не найден spec-файл: {spec}")
+    _build_client_wheel()
     print("Запускаю PyInstaller…")
     subprocess.run(
         [

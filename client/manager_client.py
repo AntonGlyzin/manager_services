@@ -12,10 +12,13 @@
 - ``POST /api/services/<name>/logs``: строки stderr (ERROR/CRITICAL попадают в
   ``err.log`` менеджера, WARNING/INFO — в ``out.log``).
 
-Только стандартная библиотека Python — модуль можно копировать в любой сервис.
+Только стандартная библиотека Python — пакет ``manager-client`` (wheel) можно
+поставить в venv любого сервиса или скопировать один файл вручную.
 """
 
 from __future__ import annotations
+
+__version__ = "0.1.0"
 
 import ctypes
 import json
@@ -292,6 +295,7 @@ class ManagerClient:
     def collect_stats(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "service_name": self.service_name,
+            "client_version": __version__,
             "threads": threading.active_count(),
             "memory_mb": process_memory_mb(),
             "cpu": self._cpu_percent(),

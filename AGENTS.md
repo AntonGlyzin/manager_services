@@ -43,7 +43,7 @@
 ```
 run.py                # единая точка запуска: FastAPI + автозапуск worker/локальной LLM
 app_paths.py          # APP_DIR/RESOURCE_DIR (исходники vs PyInstaller), resolve_app_path, каталоги
-manager_client.py     # клиент push-сервисов: heartbeat (threads/memory) + пересылка логов (без спама ошибками)
+client/               # пакет manager-client (wheel): manager_client.py — heartbeat/статистика + логи; pyproject.toml
 app_config.py         # совместимый фасад настроек над settings/ (.env, ensure_env_file)
 settings/             # единый источник истины настроек
   schema.py           # SettingSpec/группы UI, DEFAULTS, валидация значений и бюджета
@@ -134,7 +134,7 @@ data/
   index/              # собранный индекс (chunks.jsonl + vectors.npy) — артефакт
   app.db              # SQLite (артефакт)
   ai_requests.jsonl   # журнал запросов ИИ (артефакт)
-scripts/              # setup_env, install_tools, make_icons, build_exe, push_docs (python + ps1/sh)
+scripts/              # setup_env, install_tools, make_icons, build_exe, build_client, push_docs (python + bat/ps1/sh)
 logs/                 # рантайм-логи процессов (артефакт)
 .env                  # настройки и секреты (редактируется из /settings; в .gitignore)
 docs/                 # документация: архитектура, быстрый старт, веб-консоль, сервисы/режимы, RAG, AI, плагины, API
@@ -161,12 +161,12 @@ assets/icon.ico,icon.png # иконка «MC» на тёмном фоне (exe)
 Основной запуск — единая точка входа FastAPI (веб сам поднимает AI Worker и
 локальную LLM при необходимости, если они не подняты через pm2):
 
-```powershell
-# развернуть .venv + зависимости (опционально: -Dev, -WithNode, -WithPm2)
-powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
-# или: python scripts\setup_env.py [--dev] [--with-node] [--with-pm2]
-# Linux/macOS: bash scripts/setup_env.sh --dev
-.venv\Scripts\python.exe run.py          # http://127.0.0.1:8000/  /plugins /settings /tools
+```bat
+@rem развернуть .venv + зависимости (опционально: --dev, --with-node, --with-pm2)
+scripts\setup_env.bat
+@rem или: python scripts\setup_env.py [--dev] [--with-node] [--with-pm2]
+@rem Linux/macOS: bash scripts/setup_env.sh --dev
+.venv\Scripts\python.exe run.py
 ```
 
 Настройки LLM/RAG — в `.env` (или на странице `/settings`). Провайдер LLM:
@@ -175,18 +175,18 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
 
 Сборка Windows exe и архива:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
-# или: .venv\Scripts\python.exe scripts\build_exe.py [--skip-icons] [--no-zip] [--no-install]
-# результат: dist\manager_services.exe, dist\manager_services-windows\ и .zip
+```bat
+scripts\build_exe.bat
+@rem или: .venv\Scripts\python.exe scripts\build_exe.py [--skip-icons] [--no-zip] [--no-install]
+@rem результат: dist\manager_services.exe, dist\manager_services-windows\ и .zip,
+@rem            dist\client\manager_client-*.whl (wheel push-клиента)
 ```
 
 Документация MkDocs (сборка и публикация на GitHub Pages):
 
-```powershell
-pip install -r requirements-docs.txt
-.venv\Scripts\python.exe scripts\push_docs.py                # mkdocs gh-deploy --force
-.venv\Scripts\python.exe scripts\push_docs.py --build-only   # только site/
+```bat
+scripts\push_docs.bat                @rem mkdocs gh-deploy --force
+scripts\push_docs.bat --build-only   @rem только site/
 ```
 
 Проверка синтаксиса без запуска:

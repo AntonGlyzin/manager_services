@@ -71,10 +71,10 @@ FastAPI. Код наблюдаемых сервисов не изменяетс�
 | AI Worker | `ai/worker.py`, `ai/agent.py`, `ai/tools/`, `ai/llm/` | CLI `--once/--loop`, агентный цикл `max_steps`, инструменты через репозитории, AsyncOpenAI-клиент с ретраями/breaker/journal, провайдеры external/deepseek/local |
 | RAG | `rag/` | чанкинг markdown, e5-эмбеддинги, FAISS/вектор, BM25, RRF, cross-encoder, оценка, кэш по mtime, файловый лок индекса, заметки инцидентов |
 | Данные | `db/`, `alembic/` | SQLAlchemy 2.0 async + aiosqlite, WAL, репозитории, миграции 0001–0006; очередь инцидентов — таблица `incidents` (не Redis) |
-| Наблюдение за сервисами | `logscan/`, `supervisor/sitecustomize.py`, `manager_client.py` | AST-шаблоны логов (`python_logging`/`sitecustomize`/`custom`), JSONL-обёртка stdout/stderr без правки кода, push-клиент без спама ошибками (backoff + троттлинг) |
+| Наблюдение за сервисами | `logscan/`, `supervisor/sitecustomize.py`, `client/` (`manager_client`) | AST-шаблоны логов (`python_logging`/`sitecustomize`/`custom`), JSONL-обёртка stdout/stderr без правки кода, push-клиент `manager-client` (wheel, без спама ошибками: backoff + троттлинг) |
 | Расширения | `plugins/`, `ai/tools/`, `tools/`, `ai_tools/`, `plugins/` рядом с exe/cwd | автоподключение плагинов и инструментов; встроенные плагины RAG/логов/LLM |
 | Наблюдаемость | `observability/`, `web/metrics.py` | Sentry только при `SENTRY_DSN`; собственные HTTP/бизнес-метрики в формате Prometheus; `/health /ready /stats /metrics` |
-| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/`manager_client.py`, MkDocs-сайт и деплой |
+| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, MkDocs-сайт и деплой |
 
 ## 4. Потоки данных
 

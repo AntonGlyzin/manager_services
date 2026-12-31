@@ -24,3 +24,14 @@ jobs:
 
       - name: Run pytest
         run: python -m pytest -q
+
+      - name: Build manager-client wheel
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir dist/client client
+
+      - name: Smoke test manager-client wheel
+        run: |
+          python -m venv /tmp/manager-client-venv
+          /tmp/manager-client-venv/bin/python -m pip install dist/client/manager_client-*.whl
+          /tmp/manager-client-venv/bin/python -c "import manager_client; print(manager_client.__version__)"

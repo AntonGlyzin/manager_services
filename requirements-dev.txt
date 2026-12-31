@@ -3,3 +3,4 @@
 # --- тесты (pytest) ---
 pytest
 pytest-asyncio
+build  # сборка wheel push-клиента manager-client

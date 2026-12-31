@@ -33,3 +33,8 @@ data/audit.jsonl.1
 
 # pytest
 .pytest_cache/
+
+# сборка exe и wheel manager-client
+dist/
+build/
+*.egg-info/

@@ -31,6 +31,7 @@ def test_manager_client_heartbeat_and_logs_with_fake_transport():
     url, payload, headers = calls[-1]
     assert url == "http://127.0.0.1:8000/api/heartbeat"
     assert payload["service_name"] == "svc_push"
+    assert payload["client_version"]
     assert isinstance(payload["threads"], int) and payload["threads"] >= 1
     assert "memory_mb" in payload and payload["queue"] == 4
     assert "cpu" in payload and isinstance(payload["cpu"], (int, float))

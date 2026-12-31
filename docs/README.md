@@ -2,7 +2,7 @@
 
 ![Интерфейс manager_services — дашборд сервисов](assets/services.png)
 
-`manager_services` — локальный «менеджер сервисов»: веб-консоль на FastAPI,
+`manager_services` — интеллектуальный «менеджер сервисов»: веб-консоль на FastAPI,
 которая следит за сервисами (в том числе за сторонними Python-сервисами вроде
 `sAuth`), собирает шаблоны их логов из исходного кода, строит по ним RAG-базу
 знаний и разбирает инциденты с помощью LLM-агента.
@@ -46,9 +46,10 @@
   mmarco-mMiniLMv2), видеокарта не нужна.
 - **Сервисы**: добавляются на дашборде; режим определяет поля и способ
   наблюдения — `managed` (процесс консоли), `external` (health-check URL),
-  `push` (heartbeat/логи от сервиса через `manager_client.py`).
-- **Сборка**: Windows exe — `scripts/build_exe.py`/`.ps1`; документация —
-  MkDocs `scripts/push_docs.py`/`.ps1` (и GitHub Actions).
+  `push` (heartbeat/логи от сервиса через пакет `manager-client`, `client/`).
+- **Сборка**: Windows exe + wheel клиента — `scripts/build_exe.py`/`.bat`
+  (wheel отдельно — `scripts/build_client.bat`); документация — MkDocs
+  `scripts/push_docs.py`/`.bat` (и GitHub Actions).
 - **База знаний**: `knowledge/` — общие документы в корне и каталоги
   `knowledge/<service>/` с автособранным `<service>_logs.md` и ручным `manual.md`.
 - **Инциденты**: создаются из выбранного сервиса на дашборде; AI Worker

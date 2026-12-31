@@ -98,14 +98,28 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
   и уведомляет Telegram.
 - Старт/стоп/рестарт для `push` через API запрещены (400).
 
-Подключение в коде сервиса (только стандартная библиотека Python):
+Клиент поставляется отдельным zero-dependency пакетом `manager-client`
+(`client/`, импорт `manager_client`). Wheel собирается в CI и публикуется в
+GitHub Releases рядом с `manager_services-windows.zip` (а также входит в
+`manager_services-windows.zip` и артефакт Actions `manager-client`). Локально:
+`scripts\build_client.bat` → `dist\client\manager_client-*.whl`.
+
+Установка в venv сервиса (версию из релиза можно закрепить):
+
+```bat
+pip install manager_client-0.5.N-py3-none-any.whl
+@rem или напрямую из GitHub Release:
+pip install https://github.com/AntonGlyzin/manager_services/releases/download/v0.5.N/manager_client-0.5.N-py3-none-any.whl
+```
+
+Если локальный файл `manager_client.py` уже лежит в каталоге сервиса, его нужно
+удалить — иначе он затенит установленный пакет. Для окружений без pip допустим
+вендоринг одного файла `client/manager_client.py`.
+
+Подключение в коде сервиса (внутри процесса сервиса, как можно раньше после
+настройки логирования; `try/except`, чтобы клиент не ронял сервис):
 
 ```python
-import sys
-from pathlib import Path
-
-# путь к manager_client.py (можно скопировать файл в каталог сервиса)
-sys.path.insert(0, r"C:\path\to\manager_services")
 from manager_client import ManagerClient
 
 client = ManagerClient.from_env("sAuth")  # MANAGER_URL, APP_TOKEN, SERVICE_NAME
@@ -113,8 +127,8 @@ client.start()                            # heartbeat в фоне + stderr → �
 ```
 
 `ManagerClient` сам шлёт heartbeat раз в `heartbeat_interval` (15 с):
-`threads`, `memory_mb`, `cpu` (% загрузки процесса с прошлого замера, 100% =
-одно ядро), `pid`. Он перехватывает `stderr` (tee в консоль), а также
+`client_version`, `threads`, `memory_mb`, `cpu` (% загрузки процесса с прошлого
+замера, 100% = одно ядро), `pid`. Он перехватывает `stderr` (tee в консоль), а также
 подключает уже созданные `logging.StreamHandler` (например, `ConsoleHandler`,
 созданный до `client.start()`) — уровень записи берётся из `record.levelname`.
 Если менеджер
@@ -124,6 +138,13 @@ client.start()                            # heartbeat в фоне + stderr → �
 Настройки подключения — переменные окружения `MANAGER_URL` (по умолчанию
 `http://127.0.0.1:8000`), `APP_TOKEN` (если включена авторизация) и
 `SERVICE_NAME`.
+
+`managed`-сервисам клиент не нужен (процесс и логи собирает супервизор
+менеджера); `push` — для сервисов со своим жизненным циклом, отдельным venv или
+на другой машине. Для мультипроцессных сервисов (gunicorn и т.п.) heartbeat
+должен слать один процесс, иначе `pid`/память будут «мигать» между воркерами.
+При удалённом менеджере нужны `--host` не-loopback, `APP_TOKEN`, хост в
+`APP_ALLOWED_HOSTS` и желательно HTTPS/доверенная сеть.
 
 Настройка: создать сервис с `mode=push`, затем запустить сервис с
 `manager_client` (см. `tests/fake_services/fake_push.py`):

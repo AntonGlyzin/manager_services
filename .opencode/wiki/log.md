@@ -213,3 +213,11 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - Дашборд: список инцидентов обновляется каждые 3 с через `/api/incidents?limit=20` без перезагрузки (сигнатура против лишних перерисовок).
 - Тесты: +`test_manager_client_forwards_existing_logging_handlers`, `test_process_memory_and_cpu_helpers`; `pytest -q` → 87 passed.
 
+
+
+## [2026-12-31] feat | manager-client как отдельный пакет (wheel)
+- `manager_client.py` перенесён в `client/manager_client.py` + `client/pyproject.toml` (dist `manager-client`, zero-dependency, Python 3.9+); в heartbeat добавлен `client_version`.
+- `scripts/build_exe.py` собирает wheel в `dist/client/` и кладёт его в `manager_services-windows.zip`; добавлен `scripts/build_client.bat`; автоустановка зависимостей сборки работает и в uv-venv без pip.
+- CI (`build-exe.yml`): версия клиента синхронизируется с релизом (`vX.Y.Z` / `0.5.<run_number>`), wheel публикуется артефактом `manager-client` и прикладывается к GitHub Release рядом с zip; `ci.yml` собирает wheel и делает smoke-тест в чистом venv.
+- sAuth переведён на wheel: пакет установлен в общий `server-venv-x64`, локальный `C:\git\server\sAuth\manager_client.py` удалён.
+- Тесты: `pytest -q` → 87 passed; wheel установлен и импортирован на Python 3.9.

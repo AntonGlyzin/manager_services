@@ -5,12 +5,12 @@
 Проект рассчитан на Python 3.9+ (Windows/Linux/macOS). Быстрый способ создать
 `.venv`, установить зависимости и (опционально) Node.js/pm2:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
-# с dev-зависимостями (pytest) и портативным Node.js в tools/node:
-powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1 -Dev -WithNode
-# legacy pm2 (необязательно, основной запуск — run.py):
-powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1 -WithPm2
+```bat
+scripts\setup_env.bat
+@rem с dev-зависимостями (pytest) и портативным Node.js в tools/node:
+scripts\setup_env.bat --dev --with-node
+@rem legacy pm2 (необязательно, основной запуск — run.py):
+scripts\setup_env.bat --with-pm2
 ```
 
 Или напрямую через Python (Windows/Linux/macOS):
@@ -95,9 +95,9 @@ C:\Python39x64\python.exe -m venv .venv
 | Автозапуск | `managed` | выкл | Запускать вместе с веб-приложением |
 | Health URL | `external` | `http://127.0.0.1:8101/health` | Консоль периодически опрашивает URL; путь к исходникам не нужен |
 
-Для **`push`** никаких дополнительных полей нет: сервис сам подключает
-`manager_client.py` (`ManagerClient.from_env("sAuth").start()`) и шлёт
-heartbeat/логи в менеджер. Подробное описание всех трёх режимов, настроек и
+Для **`push`** никаких дополнительных полей нет: сервис ставит пакет
+`manager-client` (wheel из GitHub Releases / `client/`) и вызывает
+`ManagerClient.from_env("sAuth").start()` — шлёт heartbeat/логи в менеджер. Подробное описание всех трёх режимов, настроек и
 примеров — в [04-services-and-logs.md](04-services-and-logs.md#режимы-сервисов).
 
 После сохранения сервис появляется в таблице «Процессы» (managed — как процесс
@@ -185,19 +185,25 @@ heartbeat/логи в менеджер. Подробное описание вс
 
 ## 6. Сборка exe и документации
 
-```powershell
-# Windows exe + zip (dist/manager_services.exe, dist/manager_services-windows.zip)
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
-# или: .venv\Scripts\python.exe scripts\build_exe.py
+```bat
+@rem Windows exe + zip (dist/manager_services.exe, dist/manager_services-windows.zip)
+@rem + wheel клиента (dist/client/manager_client-*.whl)
+scripts\build_exe.bat
+@rem или: .venv\Scripts\python.exe scripts\build_exe.py
 
-# MkDocs: собрать и опубликовать на GitHub Pages (gh-pages)
-.venv\Scripts\python.exe scripts\push_docs.py
-# только собрать в site/: ... scripts\push_docs.py --build-only
+@rem только wheel push-клиента manager-client:
+scripts\build_client.bat
+
+@rem MkDocs: собрать и опубликовать на GitHub Pages (gh-pages)
+scripts\push_docs.bat
+@rem только собрать в site/:
+scripts\push_docs.bat --build-only
 ```
 
-Скрипт сборки exe сам доустановит `pyinstaller`/`pillow` при необходимости,
-перегенерирует иконки (`scripts/make_icons.py`, буквы `MC` — без проблем со
-шрифтами), соберёт onefile по `manager_services.spec` и положит рядом с exe
-`knowledge/`, `docs/`, `manager_client.py` и каталоги `plugins/`, `ai_tools/`.
-В CI exe собирается workflow `build-exe.yml`, а сайт документации —
-`pages.yml`.
+Скрипт сборки exe сам доустановит `pyinstaller`/`pillow`/`build` при
+необходимости, перегенерирует иконки (`scripts/make_icons.py`, буквы `MC` —
+без проблем со шрифтами), соберёт wheel `dist/client/manager_client-*.whl` и
+onefile по `manager_services.spec`, положит рядом с exe `knowledge/`, `docs/`,
+wheel `manager_client` и каталоги `plugins/`, `ai_tools/`. В CI
+(`build-exe.yml`) exe и wheel клиента собираются вместе и публикуются в
+GitHub Release; сайт документации — `pages.yml`.

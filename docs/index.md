@@ -1,4 +1,4 @@
-# manager_services
+# Интеллектуальный менеджер сервисов (iMS)
 
 ![Интерфейс manager_services — дашборд сервисов](assets/services.png)
 
@@ -10,7 +10,7 @@
 
 - единая точка запуска `run.py` (FastAPI + AI Worker + локальная/внешняя LLM);
 - три режима сервисов: `managed` (процесс запускает консоль), `external`
-  (health-check по URL) и `push` (heartbeat/логи от сервиса через `manager_client.py`);
+  (health-check по URL) и `push` (heartbeat/логи от сервиса через пакет `manager-client`);
 - логи JSONL: `out.log` (INFO/WARNING/DEBUG) и `err.log` (ERROR/CRITICAL);
 - авто-инциденты при падении/недоступности/таймауте heartbeat и уведомления в Telegram;
 - плагины и инструменты агента: один класс — один файл, встроенные и внешние

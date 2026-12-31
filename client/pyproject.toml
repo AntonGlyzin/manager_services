@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "manager-client"
+dynamic = ["version"]
+description = "Push heartbeat and log forwarding client for manager_services"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+authors = [{ name = "manager_services" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: System :: Monitoring",
+]
+
+[tool.setuptools]
+py-modules = ["manager_client"]
+
+[tool.setuptools.dynamic]
+version = { attr = "manager_client.__version__" }

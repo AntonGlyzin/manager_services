@@ -33,7 +33,7 @@ LLM-агента. Код наблюдаемых сервисов менять н
 | AI Worker и агент | `ai/worker.py` (CLI), `application/incident_queue.py`, `application/incident_processor.py`, `ai/agent.py`, `ai/tools/`, `ai/llm/` | Очередь инцидентов (claim/lease/fencing в `IncidentRepository`), агентный цикл, LLM-клиент, инструменты, журнал запросов |
 | Слой данных | `db/models.py`, `db/session.py`, `db/repositories/`, `alembic/` | SQLite (WAL) + SQLAlchemy 2.0 async + aiosqlite; таблицы сервисов/инцидентов/анализов/рестартов |
 | Наблюдаемость | `observability/`, `web/metrics.py`, `/health` `/ready` `/stats` `/metrics` | Sentry (по DSN), метрики HTTP и бизнес-метрики в формате Prometheus |
-| Push-клиент | `manager_client.py` | Клиент для сервисов: heartbeat со статистикой и пересылка логов в менеджер (stdlib, без спама ошибками) |
+| Push-клиент | `client/` (`manager-client`, wheel) | Клиент для сервисов: heartbeat со статистикой (`client_version`) и пересылка логов в менеджер (stdlib, без спама ошибками) |
 | Супервизор логов | `supervisor/sitecustomize.py` | JSONL-обёртка stdout/stderr + faulthandler через `PYTHONPATH` (managed-процессы) |
 | Упаковка и документация | `Dockerfile`, `manager_services.spec`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py` | Контейнер, Windows exe + zip, MkDocs-сайт и публикация на GitHub Pages |
 

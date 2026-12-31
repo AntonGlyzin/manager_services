@@ -27,26 +27,61 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller pillow
+          pip install pyinstaller pillow build
 
-      - name: Build onefile exe and package
+      - name: Set client version
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="0.5.${GITHUB_RUN_NUMBER}"; fi
+          python - "$VERSION" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          path = Path("client/manager_client.py")
+          source = path.read_text(encoding="utf-8")
+          updated, count = re.subn(
+              r'^__version__ = ".*"$',
+              f'__version__ = "{sys.argv[1]}"',
+              source,
+              count=1,
+              flags=re.M,
+          )
+          if count != 1:
+              raise SystemExit("manager_client.__version__ not found")
+          path.write_text(updated, encoding="utf-8", newline="\n")
+          PY
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build onefile exe and client wheel
         run: python scripts\build_exe.py
 
-      - name: Upload artifact
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: manager_services-windows
           path: dist/manager_services-windows.zip
 
-      - name: Create GitHub Release
+      - name: Upload client wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager-client
+          path: dist/client/manager_client-*.whl
+
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="0.5.${GITHUB_RUN_NUMBER}"; fi
-          gh release create "v${VERSION}" dist/manager_services-windows.zip \
-            --title "v${VERSION}" \
-            --notes "Automated Windows build (${GITHUB_SHA::7})" \
-            --target "$GITHUB_SHA" || true
+          TAG="v${VERSION}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes "Automated build ${GITHUB_SHA::7}" \
+              --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" \
+            dist/manager_services-windows.zip \
+            dist/client/manager_client-*.whl \
+            --clobber
