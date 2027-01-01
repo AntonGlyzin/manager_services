@@ -255,3 +255,10 @@ ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0
 - i_tools/README.md + _example_tool.py (read-only пример AgentTool): контракт инструмента, ToolContext, безопасность, отладка.
 - scripts/build_exe.py кладёт README и примеры в dist/manager_services-windows/plugins/ и i_tools/ рядом с exe (zip тоже).
 - Тесты: +	ests/test_examples.py; pytest -q → 96 passed.
+
+
+## [2027-01-01] feat | таймаут и изоляция AI-инструментов + устойчивость push-heartbeat
+- `TOOL_CALL_TIMEOUT` (по умолчанию 60 с) + `asyncio.wait_for` на вызов инструмента в `ai/agent.py`; таймаут возвращается LLM как JSON-ошибка, общий `LLM_TOTAL_TIMEOUT` учитывается в остатке бюджета.
+- Внешние инструменты из `ai_tools/` по умолчанию `isolation="process"`: запуск в отдельном процессе `ai/tool_runner.py` (в exe — `--tool-runner`), жёсткий kill по таймауту, собственный `AsyncSession`/ToolContext (`ctx.rag=None`); можно явно `isolation="inprocess"`. Синхронный блокирующий код внешнего tool больше не вешает event loop AI Worker.
+- Push: приём логов `POST /api/services/<name>/logs` пишет файл через `asyncio.to_thread` (не блокирует event loop); `HeartbeatService` обновляет уже загруженный сервис (`ServiceRepository.apply_heartbeat`) — один SELECT вместо двух.
+- Тесты: +`tests/test_tool_timeout.py` (async timeout, изолированный процесс, kill синхронного зависания), +`tests/test_push_load.py` (9 push-сервисов одновременно); `pytest -q` → 100 passed.

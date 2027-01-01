@@ -116,6 +116,25 @@ class ServiceRepository:
             )
         await self.session.commit()
 
+    async def apply_heartbeat(
+        self,
+        svc: Service,
+        payload: Optional[Mapping[str, Any]] = None,
+        *,
+        now: Optional[datetime] = None,
+    ) -> Service:
+        """Обновить уже загруженный сервис heartbeat'ом (один SELECT вместо двух)."""
+        svc.last_heartbeat_at = now or datetime.now(timezone.utc)
+        try:
+            svc.heartbeat_payload = json.dumps(
+                dict(payload or {}), ensure_ascii=False, default=str
+            )[:4000]
+        except Exception:  # noqa: BLE001
+            svc.heartbeat_payload = "{}"
+        svc.status = "online"
+        await self.session.commit()
+        return svc
+
     async def record_heartbeat(
         self,
         name: str,
@@ -127,17 +146,7 @@ class ServiceRepository:
         svc = await self.get_by_name(name)
         if svc is None:
             return None
-        svc.last_heartbeat_at = now or datetime.now(timezone.utc)
-        try:
-            svc.heartbeat_payload = json.dumps(
-                dict(payload or {}), ensure_ascii=False, default=str
-            )[:4000]
-        except Exception:  # noqa: BLE001
-            svc.heartbeat_payload = "{}"
-        svc.status = "online"
-        await self.session.commit()
-        await self.session.refresh(svc)
-        return svc
+        return await self.apply_heartbeat(svc, payload, now=now)
 
     async def sync_statuses(self, statuses: Mapping[str, str]) -> int:
         """Реконсилировать ``Service.status`` с фактическими статусами процессов.

@@ -96,7 +96,8 @@ ai/                   # AI Worker
     journal.py        # LlmRequestJournal: JSONL, редакция ключа, ротация
     client.py         # LlmClient: AsyncOpenAI + ретраи + breaker + journal
   tools/              # пакет инструментов агента: registry + классы AgentTool
-  agent.py            # агентный цикл с предохранителем max_steps
+  agent.py            # агентный цикл с предохранителем max_steps, TOOL_CALL_TIMEOUT
+  tool_runner.py      # изолированный процесс для внешних ai_tools (isolation="process")
   worker.py           # тонкая точка входа CLI (--once/--loop) + совместимые реэкспорты
   presets.py          # готовые сценарии инцидентов (для дашборда)
 logscan/              # сбор шаблонов логов из кода: base/python_logging/sitecustomize/collector

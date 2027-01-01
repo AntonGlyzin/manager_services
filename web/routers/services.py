@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends
@@ -132,7 +133,9 @@ async def api_service_logs(
     logs: LogIngestService = Depends(get_log_ingest_service),
 ):
     """Приём одной записи лога от сервиса (JSONL в logs/<service>.{out,err}.log)."""
-    return logs.append(service_name, payload or {})
+    # Запись файла и общий lock — в пуле потоков, чтобы потоки логов
+    # push-сервисов не блокировали event loop (heartbeat/статистика).
+    return await asyncio.to_thread(logs.append, service_name, payload or {})
 
 
 @router.get("/api/services-legacy", include_in_schema=False)

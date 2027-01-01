@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import inspect
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Type
 
@@ -70,6 +71,12 @@ def _register_from_module(module, *, source: str) -> None:
             # абстрактные наследники без run пропускаем
             if getattr(obj, "__abstractmethods__", None):
                 continue
+            # Внешние инструменты по умолчанию изолируем в отдельном процессе,
+            # чтобы зависший/тяжёлый код не блокировал event loop AI Worker.
+            if source.startswith("external:"):
+                obj._tool_file = source.split(":", 1)[1]
+                if "isolation" not in obj.__dict__:
+                    obj.isolation = "process"
             _REGISTRY[obj.name] = obj
 
 
@@ -96,6 +103,7 @@ def _load_external() -> None:
                 if spec is None or spec.loader is None:
                     continue
                 module = importlib.util.module_from_spec(spec)
+                sys.modules[mod_name] = module
                 spec.loader.exec_module(module)
             except Exception as exc:  # noqa: BLE001 — пользовательский файл не должен ронять старт
                 print(f"[tools] не удалось загрузить {path.name} из {directory}: {exc}")

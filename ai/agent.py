@@ -7,10 +7,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
+import os
 import re
+import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 from .llm import ChatModel
@@ -88,6 +94,97 @@ def estimate_messages_tokens(messages: list[dict]) -> int:
     return chars // 4
 
 
+async def _run_isolated_tool(
+    tool: AgentTool,
+    tool_file: str,
+    name: str,
+    kwargs: dict,
+    timeout: Optional[float],
+) -> str:
+    """Запустить инструмент в отдельном процессе с жёстким таймаутом (kill)."""
+    from app_paths import APP_DIR, is_frozen
+
+    fd, result_path = tempfile.mkstemp(prefix="ai_tool_", suffix=".txt")
+    os.close(fd)
+    payload = {
+        "tool_file": tool_file,
+        "tool_name": name,
+        "kwargs": kwargs,
+        "result_file": result_path,
+        "context": {
+            "logs_dir": str(getattr(tool.ctx, "logs_dir", "")),
+            "allow_restart": bool(getattr(tool.ctx, "allow_restart", False)),
+            "incident_id": getattr(tool.ctx, "incident_id", None),
+        },
+    }
+    cmd = (
+        [sys.executable, "--tool-runner"]
+        if is_frozen()
+        else [sys.executable, "-m", "ai.tool_runner"]
+    )
+    env = os.environ.copy()
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(APP_DIR) + (os.pathsep + existing if existing else "")
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        cwd=str(APP_DIR),
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    try:
+        if timeout and timeout > 0:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(data), timeout=timeout)
+        else:
+            stdout, stderr = await proc.communicate(data)
+        if proc.returncode != 0:
+            detail = (stderr or stdout or b"").decode("utf-8", errors="replace").strip()
+            detail = detail.splitlines()[-1] if detail else f"exit code {proc.returncode}"
+            raise RuntimeError(f"isolated tool failed: {detail[:300]}")
+        try:
+            return Path(result_path).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError(f"isolated tool returned no result: {exc}") from exc
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        await proc.wait()
+        raise
+    finally:
+        try:
+            os.unlink(result_path)
+        except OSError:
+            pass
+
+
+async def _call_tool(
+    tool: AgentTool,
+    name: str,
+    kwargs: dict,
+    timeout: Optional[float],
+) -> str:
+    """Вызвать инструмент с таймаутом; внешние — в изолированном процессе."""
+    if getattr(tool, "isolation", "inprocess") == "process":
+        tool_file = getattr(type(tool), "_tool_file", None)
+        if not tool_file:
+            try:
+                tool_file = inspect.getsourcefile(type(tool))
+            except TypeError:
+                tool_file = None
+        if tool_file:
+            return await _run_isolated_tool(tool, tool_file, name, kwargs, timeout)
+    coro = tool.run(**kwargs)
+    if timeout and timeout > 0:
+        return await asyncio.wait_for(coro, timeout=timeout)
+    return await coro
+
+
 async def run_agent(
     incident: dict,
     llm: ChatModel,
@@ -104,6 +201,7 @@ async def run_agent(
     trace: list[dict] = []
     config = getattr(llm, "config", None)
     total_timeout = float(getattr(config, "llm_total_timeout", 0) or 0)
+    tool_timeout = float(getattr(config, "tool_call_timeout", 0) or 0)
     max_prompt_tokens = int(getattr(config, "llm_max_prompt_tokens", 0) or 0)
     started = time.monotonic()
 
@@ -187,7 +285,33 @@ async def run_agent(
                         raise ValueError("arguments must be a JSON object")
                     allowed = set(tool.parameters.get("properties", {}).keys())
                     kwargs = {k: v for k, v in args.items() if k in allowed}
-                    content = await tool.run(**kwargs)
+                    timeout = tool_timeout
+                    if total_timeout > 0:
+                        remaining = total_timeout - (time.monotonic() - started)
+                        if remaining <= 0:
+                            return AgentResult(
+                                report="",
+                                steps=step,
+                                tokens_used=tokens,
+                                trace=trace,
+                                finished=False,
+                                root_cause=None,
+                                recommendation=(
+                                    f"Превышен общий таймаут агента ({total_timeout:.0f} с)."
+                                ),
+                            )
+                        timeout = remaining if timeout <= 0 else min(timeout, remaining)
+                    content = await _call_tool(tool, name, kwargs, timeout or None)
+                except asyncio.TimeoutError:
+                    content = json.dumps(
+                        {
+                            "error": (
+                                f"tool '{name}' timed out after "
+                                f"{timeout:.1f}s"
+                            )
+                        },
+                        ensure_ascii=False,
+                    )
                 except Exception as exc:  # noqa: BLE001
                     # Ошибка инструмента не должна ронять цикл: возвращаем её модели.
                     content = json.dumps(

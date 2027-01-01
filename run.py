@@ -42,6 +42,13 @@ _settings = get_settings_store()
 
 def main() -> int:
     """Запустить uvicorn с веб-приложением."""
+    # Скрытый режим для изолированных пользовательских AI-инструментов:
+    # manager_services.exe --tool-runner (и python run.py --tool-runner).
+    if len(sys.argv) >= 2 and sys.argv[1] == "--tool-runner":
+        from ai.tool_runner import main as tool_runner_main
+
+        return tool_runner_main(sys.argv[2:])
+
     import uvicorn
 
     parser = argparse.ArgumentParser(

@@ -48,6 +48,9 @@ class AgentTool(ABC):
     category: str = "diagnostics"
     description: str = ""
     parameters: dict = {"type": "object", "properties": {}, "required": []}
+    # Где выполнять run(): inprocess (как встроенные, в AI Worker) или process
+    # (отдельный процесс с жёстким таймаутом; по умолчанию для внешних ai_tools).
+    isolation: str = "inprocess"
 
     def __init__(self, ctx: ToolContext):
         self.ctx = ctx

@@ -302,6 +302,18 @@ _SPECS: Tuple[SettingSpec, ...] = (
         label="Общий таймаут агента, с",
     ),
     SettingSpec(
+        key="TOOL_CALL_TIMEOUT",
+        type="float",
+        default="60",
+        group="agent",
+        label="Таймаут вызова инструмента, с",
+        help=(
+            "Сколько ждать один вызов инструмента агента. По истечении модель "
+            "получает ошибку таймаута; внешние инструменты (ai_tools/) "
+            "выполняются в отдельном процессе и при таймауте завершаются."
+        ),
+    ),
+    SettingSpec(
         key="LLM_CIRCUIT_THRESHOLD",
         type="int",
         default="3",

@@ -88,6 +88,9 @@ class AiConfig:
     llm_total_timeout: float = field(
         default_factory=lambda: settings.get_float("LLM_TOTAL_TIMEOUT", 600)
     )
+    tool_call_timeout: float = field(
+        default_factory=lambda: settings.get_float("TOOL_CALL_TIMEOUT", 60)
+    )
 
     # --- агентный цикл ---
     max_steps: int = field(

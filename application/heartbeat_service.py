@@ -26,8 +26,8 @@ class HeartbeatService:
         if svc is None:
             raise NotFoundError(f"service '{service_name}' not found")
         old_status = svc.status or "unknown"
-        updated = await self.repo.record_heartbeat(
-            service_name, payload or {}, now=datetime.now(timezone.utc)
+        updated = await self.repo.apply_heartbeat(
+            svc, payload or {}, now=datetime.now(timezone.utc)
         )
         if (
             self._notifier is not None
