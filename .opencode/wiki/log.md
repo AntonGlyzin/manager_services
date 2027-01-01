@@ -248,3 +248,10 @@ estart_worker_after в веб-процессе.
 ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0 — авто): env OMP/MKL/OpenBLAS + 	orch.set_num_threads; вызывается в Embedder/Reranker, plugin_worker и ai_worker.
 - SettingsService _start_reindex идёт через PluginRunner (переиндексация тоже в воркере).
 - Тесты: +	ests/test_plugin_process.py (реальный воркер/прогресс/ошибки, маршрутизация runner, service-режим, лимит потоков); pytest -q → 93 passed.
+
+
+## [2027-01-01] docs | инструкции и примеры для пользовательских плагинов и AI-инструментов
+- plugins/README.md + _example_plugin.py (не автозагружается из-за _): как писать плагин, параметры/прогресс, execution=thread/process/service, ограничения и безопасность.
+- i_tools/README.md + _example_tool.py (read-only пример AgentTool): контракт инструмента, ToolContext, безопасность, отладка.
+- scripts/build_exe.py кладёт README и примеры в dist/manager_services-windows/plugins/ и i_tools/ рядом с exe (zip тоже).
+- Тесты: +	ests/test_examples.py; pytest -q → 96 passed.

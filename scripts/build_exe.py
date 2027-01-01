@@ -133,9 +133,16 @@ def _package(make_zip: bool = True) -> Path:
             shutil.copytree(src, bundle / target_name)
     for empty_dir in ("plugins", "ai_tools", "logs", "data"):
         (bundle / empty_dir).mkdir(parents=True, exist_ok=True)
-    # Пустые каталоги в zip не сохраняются — кладём .gitkeep.
-    for empty_dir in ("plugins", "ai_tools"):
-        (bundle / empty_dir / ".gitkeep").write_text("", encoding="utf-8")
+    # Инструкции и примеры для пользовательских плагинов/инструментов рядом с exe.
+    user_templates = {
+        "plugins": ("README.md", "_example_plugin.py"),
+        "ai_tools": ("README.md", "_example_tool.py"),
+    }
+    for folder, names in user_templates.items():
+        for name in names:
+            src = ROOT / folder / name
+            if src.is_file():
+                shutil.copy2(src, bundle / folder / name)
     wheels = sorted((ROOT / "dist" / "client").glob("manager_client-*.whl"))
     if not wheels:
         raise SystemExit("не найден wheel manager-client в dist/client")
