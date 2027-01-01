@@ -18,7 +18,7 @@ RESERVED_SERVICE_NAMES = {"ai_worker", "llama_server"}
 # TestClient использует Host: testserver — разрешаем только в тестовом режиме
 # (APP_ENV=test / APP_TESTING=1), в обычном запуске этот Host запрещён.
 TEST_HOSTS = {"testserver"}
-STREAMS = {"out", "err"}
+STREAMS = {"out", "err", "snapshot"}
 
 
 def is_valid_service_name(name: str) -> bool:
@@ -45,10 +45,10 @@ def _is_relative_to(path: Path, root: Path) -> bool:
 
 
 def safe_log_path(logs_dir: Path, service_name: str, stream: str = "out") -> Path:
-    """Безопасный путь ``logs/<name>.<out|err>.log`` внутри ``logs_dir``."""
+    """Безопасный путь ``logs/<name>.<out|err|snapshot>.log`` внутри ``logs_dir``."""
     validate_service_name(service_name)
     if stream not in STREAMS:
-        raise ValueError("stream: out | err")
+        raise ValueError("stream: out | err | snapshot")
     root = Path(logs_dir).resolve()
     path = (root / f"{service_name}.{stream}.log").resolve()
     if not _is_relative_to(path, root):

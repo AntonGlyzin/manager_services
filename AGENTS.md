@@ -68,7 +68,8 @@ application/          # прикладной слой (use cases, без FastAPI
   log_incident_watcher.py # ERROR/CRITICAL из logs/<svc>.err.log за окно → один инцидент
   health_monitor.py   # health-check external (health_url) и push-heartbeat (TTL) сервисов
   heartbeat_service.py # приём POST /api/heartbeat и /api/services/<name>/heartbeat
-  log_ingest.py       # приём логов сервисов POST /api/services/<name>/logs (err.log/out.log)
+  log_ingest.py       # приём логов push-сервисов: err.log/out.log + snapshot.log по запросу
+  diagnostics.py      # DiagnosticsBroker: запрос снимка последних логов через heartbeat/ответ логов
   notifications.py    # TelegramNotifier: уведомления об инцидентах и down/up сервисов
 domain/errors.py      # доменные исключения (Validation/NotFound/Conflict) → web/errors.py
 app_validation.py     # валидация имён/путей логов, Host/токен, безопасные редиректы

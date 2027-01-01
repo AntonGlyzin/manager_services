@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db.repositories import ServiceRepository
 from domain.errors import NotFoundError
 
+from .diagnostics import diagnostics_broker
+
 
 class HeartbeatService:
     """POST /api/services/<name>/heartbeat: статус, время, статистика сервиса."""
@@ -42,8 +44,15 @@ class HeartbeatService:
                 )
             except Exception:  # noqa: BLE001
                 pass
-        return {
+        result = {
             "ok": True,
             "service": service_name,
             "status": updated.status if updated else "online",
         }
+        try:
+            diagnostics = diagnostics_broker.peek(service_name)
+        except Exception:  # noqa: BLE001
+            diagnostics = None
+        if diagnostics:
+            result["diagnostics"] = diagnostics
+        return result

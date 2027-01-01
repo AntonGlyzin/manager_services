@@ -26,7 +26,10 @@ def _read_logs(logs_dir: Path, service_name: str, limit: int, min_level: str) ->
         return []
     threshold = _LEVEL_RANK.get(min_level.upper(), 0)
     records: list[dict] = []
-    for stream in ("out", "err"):
+    seen: set[tuple] = set()
+    # out/err — присланные логи, snapshot — последние логи с клиента по
+    # запросу при инциденте (включая INFO/WARNING до фильтрации).
+    for stream in ("out", "err", "snapshot"):
         try:
             path = safe_log_path(logs_dir, service_name, stream)
         except ValueError:
@@ -49,9 +52,14 @@ def _read_logs(logs_dir: Path, service_name: str, limit: int, min_level: str) ->
             msg = str(rec.get("msg", ""))
             if len(msg) > _MAX_LOG_LINE_CHARS:
                 msg = msg[:_MAX_LOG_LINE_CHARS] + "…"
+            key = (rec.get("ts"), lvl, msg)
+            if key in seen:
+                continue
+            seen.add(key)
             records.append(
                 {"ts": rec.get("ts"), "level": rec.get("level"), "msg": msg}
             )
+    records.sort(key=lambda item: str(item.get("ts") or ""))
     return records[-limit:]
 
 
@@ -62,8 +70,9 @@ class GetRecentLogsTool(AgentTool):
     category = "logs"
     description = (
         "Возвращает последние записи логов сервиса (JSONL) с фильтром по "
-        "минимальному уровню (INFO/WARNING/ERROR). Используй, чтобы увидеть "
-        "реальные ошибки и понять, что делает сервис."
+        "минимальному уровню (DEBUG/INFO/WARNING/ERROR). Включает снимок "
+        "последних логов, запрошенный у push-клиента при инциденте, чтобы "
+        "увидеть ошибку и контекст, что ей предшествовал."
     )
     parameters = {
         "type": "object",
@@ -79,16 +88,16 @@ class GetRecentLogsTool(AgentTool):
             },
             "min_level": {
                 "type": "string",
-                "enum": ["INFO", "WARNING", "ERROR"],
+                "enum": ["DEBUG", "INFO", "WARNING", "ERROR"],
                 "description": "Минимальный уровень",
-                "default": "WARNING",
+                "default": "INFO",
             },
         },
         "required": ["service_name"],
     }
 
     async def run(
-        self, service_name: str, limit: int = 20, min_level: str = "WARNING"
+        self, service_name: str, limit: int = 20, min_level: str = "INFO"
     ) -> str:
         # Сервис должен быть зарегистрирован в БД — это заодно исключает
         # подстановку произвольных имён/путей из tool call модели.

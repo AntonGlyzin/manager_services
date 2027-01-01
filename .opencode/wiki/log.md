@@ -275,3 +275,10 @@ ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0
 - `extra_provider` (в `ManagerClient`/`from_env`/`install`/`auto_install`) — функция без аргументов, возвращающая dict с доменными метриками (`queue`, `rps`, `active_requests`, ...), вызывается на каждом heartbeat; ошибки провайдера не ломают heartbeat; явный `extra` перекрывает поля провайдера.
 - `ProcessService._virtual_process`: в note добавлены `host:` и `handles:`; `uptime_seconds` теперь реально приходит от клиента и отображается в таблице процессов.
 - Документация: `client/README.md`, `docs/04-services-and-logs.md`; тесты: +проверки новых полей и `extra_provider`; `pytest -q` → 103 passed.
+
+
+## [2027-01-01] feat | запрос снимка последних логов у push-клиента при ошибке/инциденте
+- `application/diagnostics.py`: `DiagnosticsBroker` (in-memory, TTL 120 с) — запрос `{id, lines}` для сервиса; `LogIngestService.append` при ERROR/CRITICAL создаёт запрос и возвращает `diagnostics` в ответе `/logs`; `HeartbeatService.record` добавляет ожидающий `diagnostics` в ответ `/api/heartbeat`; `IncidentService.create` запрашивает снимок для push-сервиса.
+- `manager_client`: кольцевой буфер последних логов (все уровни, включая отфильтрованные INFO/WARNING; `recent_log_lines` / `MANAGER_LOG_BUFFER_LINES`, по умолчанию 200); `send_log` и `send_heartbeat` обрабатывают `diagnostics` в ответе и автоматически отправляют `POST /api/services/<name>/diagnostics` со снимком; `send_log` передаёт `ts`, буфер содержит последние записи.
+- Сервер: новый endpoint `POST /api/services/<name>/diagnostics`, `LogIngestService.save_snapshot` пишет `logs/<name>.snapshot.log` атомарно; `safe_log_path` поддерживает stream `snapshot`; `_read_logs` (`get_recent_logs`) читает out/err/snapshot, сортирует по ts и убирает дубли; default `min_level=INFO`, enum включает DEBUG.
+- Тесты: +`tests/test_push_diagnostics.py` (снимок по ответу на ERROR и heartbeat, серверный снимок/дедуп/сортировка, heartbeat diagnostics); `pytest -q` → 107 passed.

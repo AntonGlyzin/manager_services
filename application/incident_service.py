@@ -11,6 +11,7 @@ from db.models import Incident, Service
 from db.repositories import IncidentRepository
 from domain.errors import ConflictError, NotFoundError
 
+from .diagnostics import diagnostics_broker
 from .knowledge import incident_suggestions
 
 
@@ -38,6 +39,11 @@ class IncidentService:
         if svc is None:
             raise NotFoundError(f"service '{service_name}' not found")
         incident = await self.repo.create(svc.id, summary, status="pending")
+        if (svc.mode or "managed") == "push":
+            try:
+                diagnostics_broker.request(svc.name)
+            except Exception:  # noqa: BLE001
+                pass
         if self._notifier is not None:
             try:
                 await asyncio.to_thread(

@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends
 
+from application.diagnostics import diagnostics_broker
 from application.heartbeat_service import HeartbeatService
 from application.incident_service import IncidentService
 from application.log_ingest import LogIngestService
@@ -136,6 +137,22 @@ async def api_service_logs(
     # Запись файла и общий lock — в пуле потоков, чтобы потоки логов
     # push-сервисов не блокировали event loop (heartbeat/статистика).
     return await asyncio.to_thread(logs.append, service_name, payload or {})
+
+
+@router.post("/api/services/{service_name}/diagnostics")
+async def api_service_diagnostics(
+    service_name: str,
+    payload: Dict[str, Any] = Body(...),
+    logs: LogIngestService = Depends(get_log_ingest_service),
+):
+    """Приём снимка последних логов от push-клиента по запросу менеджера."""
+    request_id = str(payload.get("request_id") or "")
+    result = await asyncio.to_thread(
+        logs.save_snapshot, service_name, payload.get("logs") or []
+    )
+    diagnostics_broker.complete(service_name, request_id or None)
+    result["request_id"] = request_id
+    return result
 
 
 @router.get("/api/services-legacy", include_in_schema=False)

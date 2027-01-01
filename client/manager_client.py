@@ -33,7 +33,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, Optional, Tuple
+from collections import deque
+from datetime import datetime
+from typing import Any, Callable, Deque, Dict, Optional, Tuple
 
 Transport = Callable[[str, Dict[str, Any], Dict[str, str]], Tuple[bool, str]]
 
@@ -224,6 +226,7 @@ class ManagerClient:
         error_log_interval: float = 60.0,
         min_log_level: str = "ERROR",
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
+        recent_log_lines: int = 200,
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
@@ -238,6 +241,12 @@ class ManagerClient:
         # Дополнительные метрики сервиса (queue, rps, active_requests и т.п.):
         # вызываются на каждом heartbeat и сливаются с базовой статистикой.
         self.extra_provider = extra_provider
+        # Локальный кольцевой буфер последних логов (включая INFO/WARNING,
+        # которые не пересылаются постоянно): по запросу менеджера клиент
+        # отправит снимок, чтобы AI видел контекст перед ошибкой.
+        self.recent_log_lines = max(10, min(int(recent_log_lines or 200), 1000))
+        self._recent_logs: Deque[dict] = deque(maxlen=self.recent_log_lines)
+        self._recent_lock = threading.Lock()
         self._transport = transport or self._http_post
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -267,6 +276,7 @@ class ManagerClient:
         transport: Optional[Transport] = None,
         min_log_level: Optional[str] = None,
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
+        recent_log_lines: Optional[int] = None,
     ) -> "ManagerClient":
         name = (
             service_name
@@ -281,6 +291,11 @@ class ManagerClient:
             if min_log_level is not None
             else os.environ.get("MANAGER_LOG_LEVEL", "ERROR")
         )
+        if recent_log_lines is None:
+            try:
+                recent_log_lines = int(os.environ.get("MANAGER_LOG_BUFFER_LINES", "200"))
+            except ValueError:
+                recent_log_lines = 200
         return cls(
             name,
             url,
@@ -289,6 +304,7 @@ class ManagerClient:
             transport=transport,
             min_log_level=level,
             extra_provider=extra_provider,
+            recent_log_lines=recent_log_lines,
         )
 
     # --- транспорт ---
@@ -306,7 +322,7 @@ class ManagerClient:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", errors="replace")
-                return 200 <= int(getattr(response, "status", 200)) < 300, raw[:300]
+                return 200 <= int(getattr(response, "status", 200)) < 300, raw[:8000]
         except urllib.error.HTTPError as exc:
             body = ""
             try:
@@ -346,12 +362,18 @@ class ManagerClient:
         except Exception:  # noqa: BLE001 — диагностика не должна ломать сервис
             pass
 
-    def _post(self, path: str, payload: Dict[str, Any]) -> bool:
+    def _post_raw(
+        self,
+        path: str,
+        payload: Dict[str, Any],
+        *,
+        affect_backoff: bool = True,
+    ) -> Tuple[bool, str]:
         now = time.monotonic()
         with self._state_lock:
             if now < self._backoff_until:
                 # менеджер недавно был недоступен — не блокируем сервис
-                return False
+                return False, ""
         try:
             ok, detail = self._transport(
                 self.manager_url + path, payload, self._headers()
@@ -359,16 +381,77 @@ class ManagerClient:
         except Exception as exc:  # noqa: BLE001 — транспорт не должен ронять сервис
             ok, detail = False, f"{type(exc).__name__}: {exc}"
         if ok:
+            if affect_backoff:
+                with self._state_lock:
+                    self._fail_streak = 0
+                    self._backoff_until = 0.0
+            return True, str(detail or "")
+        if affect_backoff:
             with self._state_lock:
-                self._fail_streak = 0
-                self._backoff_until = 0.0
-            return True
-        with self._state_lock:
-            self._fail_streak = min(self._fail_streak + 1, 6)
-            backoff = min(15.0, 2.0 ** (self._fail_streak - 1))
-            self._backoff_until = now + backoff
+                self._fail_streak = min(self._fail_streak + 1, 6)
+                backoff = min(15.0, 2.0 ** (self._fail_streak - 1))
+                self._backoff_until = now + backoff
         self._log_failure(path, detail)
-        return False
+        return False, str(detail or "")
+
+    def _post(self, path: str, payload: Dict[str, Any]) -> bool:
+        ok, _detail = self._post_raw(path, payload)
+        return ok
+
+    def _record_recent(
+        self, level: str, message: str, stream: str, ts: Optional[str] = None
+    ) -> None:
+        record = {
+            "ts": ts
+            or datetime.now().astimezone().isoformat(timespec="milliseconds"),
+            "level": level,
+            "stream": stream,
+            "msg": str(message)[:4000],
+        }
+        with self._recent_lock:
+            self._recent_logs.append(record)
+
+    def _send_diagnostics(self, request_id: str, lines: Optional[int] = None) -> None:
+        """Отправить менеджеру снимок последних логов по запросу."""
+        try:
+            limit = int(lines or self.recent_log_lines)
+        except (TypeError, ValueError):
+            limit = self.recent_log_lines
+        with self._recent_lock:
+            logs = list(self._recent_logs)
+        if limit > 0:
+            logs = logs[-limit:]
+        path = (
+            "/api/services/"
+            + urllib.parse.quote(self.service_name, safe="")
+            + "/diagnostics"
+        )
+        self._post_raw(
+            path,
+            {"request_id": request_id, "logs": logs},
+            affect_backoff=False,
+        )
+
+    def _handle_response_diagnostics(self, detail: str) -> None:
+        """Обработать ответ менеджера с запросом снимка логов."""
+        if not detail:
+            return
+        try:
+            data = json.loads(detail)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        request = data.get("diagnostics")
+        if not isinstance(request, dict):
+            return
+        request_id = str(request.get("id") or "")
+        if not request_id:
+            return
+        try:
+            self._send_diagnostics(request_id, request.get("lines"))
+        except Exception:  # noqa: BLE001
+            pass
 
     # --- heartbeat ---
     def _cpu_percent(self) -> float:
@@ -419,7 +502,10 @@ class ManagerClient:
 
     def send_heartbeat(self, extra: Optional[Dict[str, Any]] = None) -> bool:
         """Отправить heartbeat + статистику (CPU, память, потоки, доп. поля)."""
-        return self._post("/api/heartbeat", self.collect_stats(extra))
+        ok, detail = self._post_raw("/api/heartbeat", self.collect_stats(extra))
+        if ok:
+            self._handle_response_diagnostics(detail)
+        return ok
 
     def start_heartbeat(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -456,6 +542,10 @@ class ManagerClient:
         normalized = _normalize_log_level(
             level, default="ERROR" if not str(level or "").strip() else "INFO"
         )
+        ts = datetime.now().astimezone().isoformat(timespec="milliseconds")
+        # В буфер пишем все уровни (включая отфильтрованные): по запросу
+        # менеджера они уйдут снимком как контекст перед ошибкой.
+        self._record_recent(normalized, str(message), stream, ts)
         if _LOG_LEVEL_RANK[normalized] < self._min_log_rank:
             return True
         path = (
@@ -467,10 +557,14 @@ class ManagerClient:
             "level": normalized,
             "stream": stream,
             "msg": str(message),
+            "ts": ts,
         }
         if extra:
             payload.update(extra)
-        return self._post(path, payload)
+        ok, detail = self._post_raw(path, payload)
+        if ok:
+            self._handle_response_diagnostics(detail)
+        return ok
 
     @staticmethod
     def _iter_stream_handlers():
@@ -624,6 +718,7 @@ def install(
     transport: Optional[Transport] = None,
     min_log_level: Optional[str] = None,
     extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
+    recent_log_lines: Optional[int] = None,
     forward_stderr: bool = True,
     tee: bool = True,
 ) -> ManagerClient:
@@ -641,6 +736,7 @@ def install(
             transport=transport,
             min_log_level=min_log_level,
             extra_provider=extra_provider,
+            recent_log_lines=recent_log_lines,
         )
         key = f"{os.getpid()}|{client.manager_url}|{client.service_name}"
         existing = _installed_clients.get(key)

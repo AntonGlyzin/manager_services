@@ -12,6 +12,8 @@ from app_paths import LOGS_DIR
 from app_validation import is_valid_service_name, safe_log_path
 from domain.errors import DomainError, ValidationError
 
+from .diagnostics import diagnostics_broker
+
 _LEVEL_RANK = {
     "DEBUG": 10,
     "INFO": 20,
@@ -91,4 +93,70 @@ class LogIngestService:
                     fh.write(line + "\n")
         except OSError as exc:
             raise DomainError(f"не удалось записать лог: {exc}") from exc
-        return {"ok": True, "service": service_name, "file": path.name, "level": level}
+        result: Dict[str, Any] = {
+            "ok": True,
+            "service": service_name,
+            "file": path.name,
+            "level": level,
+        }
+        # При ошибке сразу просим клиент прислать снимок последних логов
+        # (включая INFO/WARNING, которые не пересылались по фильтру).
+        if level in ("ERROR", "CRITICAL"):
+            try:
+                result["diagnostics"] = diagnostics_broker.request(service_name)
+            except Exception:  # noqa: BLE001
+                pass
+        return result
+
+    def save_snapshot(self, service_name: str, entries: Any) -> dict:
+        """Сохранить присланный клиентом снимок последних логов (JSONL)."""
+        if not is_valid_service_name(service_name):
+            raise ValidationError("некорректное имя сервиса")
+        if not isinstance(entries, list):
+            raise ValidationError("logs должен быть списком")
+        if len(entries) > 1000:
+            entries = entries[-1000:]
+        now_iso = datetime.now().astimezone().isoformat(timespec="milliseconds")
+        records = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            msg = str(
+                (entry.get("msg") if "msg" in entry else entry.get("message", ""))
+                or ""
+            )[:4000]
+            if not msg:
+                continue
+            level = _normalize_level(entry.get("level"))
+            stream_raw = str(entry.get("stream") or "stderr").lower()
+            stream = "stderr" if stream_raw.startswith("err") else "stdout"
+            records.append(
+                {
+                    "ts": str(entry.get("ts") or now_iso),
+                    "level": level,
+                    "service": service_name,
+                    "pid": entry.get("pid"),
+                    "stream": stream,
+                    "source": "snapshot",
+                    "msg": msg,
+                }
+            )
+        path = safe_log_path(self._logs_dir, service_name, "snapshot")
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = "".join(
+                json.dumps(rec, ensure_ascii=False, default=str) + "\n"
+                for rec in records
+            )
+            with _lock:
+                tmp.write_text(payload, encoding="utf-8")
+                tmp.replace(path)
+        except OSError as exc:
+            raise DomainError(f"не удалось записать снимок логов: {exc}") from exc
+        return {
+            "ok": True,
+            "service": service_name,
+            "file": path.name,
+            "count": len(records),
+        }

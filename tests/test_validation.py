@@ -31,6 +31,8 @@ def test_safe_log_path_blocks_traversal(tmp_path):
     logs.mkdir()
     path = safe_log_path(logs, "svc_ok", "err")
     assert path.parent == logs.resolve() and path.name == "svc_ok.err.log"
+    snapshot = safe_log_path(logs, "svc_ok", "snapshot")
+    assert snapshot.name == "svc_ok.snapshot.log"
     with pytest.raises(ValueError):
         safe_log_path(logs, "../evil", "out")
     with pytest.raises(ValueError):
