@@ -61,6 +61,29 @@ client = install("sAuth")`.
 `/settings`, по умолчанию `ERROR`): логи push-сервисов ниже порога отбрасываются
 при приёме. Чтобы собирать WARNING, поднимите порог и здесь, и в клиенте.
 
+## Какие метрики уходят в heartbeat
+
+- `pid`, `threads`, `cpu` (% с прошлого замера, 100% = одно ядро),
+  `memory_mb` (текущая), `peak_memory_mb`, `uptime_seconds` (от импорта клиента),
+  `handles` (Windows handles / Unix fd, если удалось получить);
+- `hostname`, `python_version`, `client_version`;
+- произвольные поля сервиса через `extra_provider` — функция без аргументов,
+  возвращающая dict; вызывается на каждом heartbeat (ошибки игнорируются):
+
+```python
+from manager_client import install
+
+client = install(
+    "sAuth",
+    extra_provider=lambda: {"queue": my_queue.qsize(), "rps": current_rps()},
+)
+```
+
+`client.send_heartbeat({"queue": 5})` тоже поддерживается (явный `extra`
+перекрывает поля провайдера). Полезные доп. поля: `rps`, `queue`,
+`active_requests`, `workers`, `version`, `db_latency_ms` — главное, чтобы
+payload оставался компактным (менеджер хранит JSON до 4000 символов).
+
 ## Переменные окружения
 
 - `MANAGER_URL` — адрес менеджера (по умолчанию `http://127.0.0.1:8000`);

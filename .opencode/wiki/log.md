@@ -268,3 +268,10 @@ ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0
 - Настройка менеджера `PUSH_LOG_MIN_LEVEL` (select, по умолчанию `ERROR`): `LogIngestService` отбрасывает логи push-сервисов ниже порога и возвращает `{"skipped": true}`; managed-сервисы не затрагиваются. WARN/FATAL нормализуются.
 - `manager_client`: `min_log_level` (по умолчанию `ERROR`, env `MANAGER_LOG_LEVEL`) — INFO/WARNING не отправляются, пока порог не понижен; фильтрация в `send_log` (штатно возвращает True). Новый `auto_install()` для `settings.py`: идемпотентный, no-op в тестах (`APP_ENV=test`/`PYTEST_CURRENT_TEST`) и при `MANAGER_CLIENT_DISABLED=1`/`MANAGER_CLIENT_ENABLED=0`; `install()` идемпотентен по ключу процесса/URL/сервиса и принимает `transport`/`min_log_level`/`forward_stderr`/`tee`.
 - Документация: `client/README.md`, `docs/04-services-and-logs.md`, `README.md`; тесты обновлены (+фильтр уровней, `install`/`auto_install`, порог сервера через env); `pytest -q` → 102 passed.
+
+
+## [2027-01-01] feat | расширенная статистика heartbeat push-сервисов
+- `manager_client` в heartbeat добавляет `hostname`, `python_version`, `peak_memory_mb`, `uptime_seconds`, `handles` (Windows handles / Unix fd); `process_memory_stats()` отдаёт текущую и пиковую память; `process_uptime_seconds()`; `process_handle_count()`.
+- `extra_provider` (в `ManagerClient`/`from_env`/`install`/`auto_install`) — функция без аргументов, возвращающая dict с доменными метриками (`queue`, `rps`, `active_requests`, ...), вызывается на каждом heartbeat; ошибки провайдера не ломают heartbeat; явный `extra` перекрывает поля провайдера.
+- `ProcessService._virtual_process`: в note добавлены `host:` и `handles:`; `uptime_seconds` теперь реально приходит от клиента и отображается в таблице процессов.
+- Документация: `client/README.md`, `docs/04-services-and-logs.md`; тесты: +проверки новых полей и `extra_provider`; `pytest -q` → 103 passed.

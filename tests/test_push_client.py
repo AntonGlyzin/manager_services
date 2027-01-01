@@ -34,7 +34,12 @@ def test_manager_client_heartbeat_and_logs_with_fake_transport():
     assert payload["client_version"]
     assert isinstance(payload["threads"], int) and payload["threads"] >= 1
     assert "memory_mb" in payload and payload["queue"] == 4
+    assert "peak_memory_mb" in payload and isinstance(payload["peak_memory_mb"], (int, float))
     assert "cpu" in payload and isinstance(payload["cpu"], (int, float))
+    assert payload["hostname"]
+    assert payload["python_version"]
+    assert isinstance(payload["uptime_seconds"], (int, float))
+    assert payload["uptime_seconds"] >= 0
     assert headers["X-API-Token"] == "secret-token"
 
     assert client.send_log("error", "boom", stream="stderr") is True
@@ -208,10 +213,50 @@ def test_install_is_idempotent_and_auto_install_skips_tests(monkeypatch):
 
 
 def test_process_memory_and_cpu_helpers():
-    from manager_client import process_cpu_times
+    from manager_client import (
+        process_cpu_times,
+        process_handle_count,
+        process_memory_stats,
+        process_uptime_seconds,
+    )
 
+    current, peak = process_memory_stats()
+    assert current > 0 and peak >= current
     assert process_memory_mb() > 0
     assert process_cpu_times() >= 0.0
+    assert process_uptime_seconds() >= 0.0
+    handles = process_handle_count()
+    assert handles is None or handles >= 0
+
+
+def test_manager_client_extra_provider_metrics():
+    calls: list[tuple[str, dict, dict]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        return True, "ok"
+
+    client = ManagerClient(
+        "svc_extra",
+        transport=transport,
+        extra_provider=lambda: {"queue": 7, "rps": 42.5},
+    )
+    assert client.send_heartbeat() is True
+    payload = calls[-1][1]
+    assert payload["queue"] == 7 and payload["rps"] == 42.5
+    # Явно переданный extra имеет приоритет над провайдером
+    assert client.send_heartbeat({"queue": 9}) is True
+    assert calls[-1][1]["queue"] == 9
+
+    # Ошибка провайдера не должна ломать heartbeat
+    def broken_provider():
+        raise RuntimeError("metrics boom")
+
+    client2 = ManagerClient(
+        "svc_extra2", transport=transport, extra_provider=broken_provider
+    )
+    assert client2.send_heartbeat() is True
+    assert calls[-1][1]["service_name"] == "svc_extra2"
 
 
 def test_manager_client_backoff_on_failures():

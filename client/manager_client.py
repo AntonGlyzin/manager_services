@@ -24,7 +24,9 @@ import ctypes
 import json
 import logging
 import os
+import platform
 import re
+import socket
 import sys
 import threading
 import time
@@ -34,6 +36,13 @@ import urllib.request
 from typing import Any, Callable, Dict, Optional, Tuple
 
 Transport = Callable[[str, Dict[str, Any], Dict[str, str]], Tuple[bool, str]]
+
+# Ориентир uptime: момент импорта клиента (обычно совпадает со стартом сервиса).
+_PROCESS_STARTED_MONO = time.monotonic()
+try:
+    _HOSTNAME = socket.gethostname()
+except Exception:  # noqa: BLE001
+    _HOSTNAME = ""
 
 _LEVEL_RE = re.compile(r"\b(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)\b", re.IGNORECASE)
 _LOG_LEVEL_RANK = {
@@ -57,8 +66,8 @@ def _normalize_log_level(value: Any, default: str = "ERROR") -> str:
     return raw if raw in _LOG_LEVEL_RANK else default
 
 
-def process_memory_mb() -> float:
-    """Потребление памяти текущим процессом в МБ (stdlib, Windows/Unix)."""
+def process_memory_stats() -> Tuple[float, float]:
+    """Вернуть (текущая, пиковая) память процесса в МБ (stdlib, Windows/Unix)."""
     try:
         if os.name == "nt":
             from ctypes import wintypes
@@ -92,15 +101,63 @@ def process_memory_mb() -> float:
             psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
             handle = kernel32.GetCurrentProcess()
             if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
-                return round(counters.WorkingSetSize / (1024 * 1024), 2)
-            return 0.0
+                return (
+                    round(counters.WorkingSetSize / (1024 * 1024), 2),
+                    round(counters.PeakWorkingSetSize / (1024 * 1024), 2),
+                )
+            return 0.0, 0.0
         import resource
 
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        # Linux: килобайты; macOS: байты
-        return round(usage / (1024 if sys.platform != "darwin" else 1024 * 1024), 2)
+        divider = 1024 if sys.platform != "darwin" else 1024 * 1024
+        peak = round(
+            resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divider, 2
+        )
+        current = peak
+        try:
+            with open("/proc/self/statm", "r", encoding="ascii") as fh:
+                pages = int(fh.read().split()[1])
+            current = round(
+                pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024), 2
+            )
+        except Exception:  # noqa: BLE001 — macOS/ограничения proc
+            pass
+        return current, peak
     except Exception:  # noqa: BLE001
-        return 0.0
+        return 0.0, 0.0
+
+
+def process_memory_mb() -> float:
+    """Текущая память процесса в МБ (совместимый враппер process_memory_stats)."""
+    return process_memory_stats()[0]
+
+
+def process_uptime_seconds() -> float:
+    """Uptime процесса с момента импорта клиента, секунд."""
+    return round(max(0.0, time.monotonic() - _PROCESS_STARTED_MONO), 1)
+
+
+def process_handle_count() -> Optional[int]:
+    """Число открытых хендлов (Windows) / файловых дескрипторов (Unix) или None."""
+    try:
+        if os.name == "nt":
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.GetProcessHandleCount.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.GetProcessHandleCount.restype = wintypes.BOOL
+            count = wintypes.DWORD()
+            if kernel32.GetProcessHandleCount(
+                kernel32.GetCurrentProcess(), ctypes.byref(count)
+            ):
+                return int(count.value)
+            return None
+        return len(os.listdir("/proc/self/fd"))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def process_cpu_times() -> float:
@@ -166,6 +223,7 @@ class ManagerClient:
         transport: Optional[Transport] = None,
         error_log_interval: float = 60.0,
         min_log_level: str = "ERROR",
+        extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
@@ -177,6 +235,9 @@ class ManagerClient:
         # создаются инциденты, а INFO/WARNING не засоряют сеть и файлы логов.
         self.min_log_level = _normalize_log_level(min_log_level, "ERROR")
         self._min_log_rank = _LOG_LEVEL_RANK[self.min_log_level]
+        # Дополнительные метрики сервиса (queue, rps, active_requests и т.п.):
+        # вызываются на каждом heartbeat и сливаются с базовой статистикой.
+        self.extra_provider = extra_provider
         self._transport = transport or self._http_post
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -205,6 +266,7 @@ class ManagerClient:
         heartbeat_interval: float = 15.0,
         transport: Optional[Transport] = None,
         min_log_level: Optional[str] = None,
+        extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     ) -> "ManagerClient":
         name = (
             service_name
@@ -226,6 +288,7 @@ class ManagerClient:
             heartbeat_interval=heartbeat_interval,
             transport=transport,
             min_log_level=level,
+            extra_provider=extra_provider,
         )
 
     # --- транспорт ---
@@ -324,14 +387,32 @@ class ManagerClient:
         return round(delta_cpu / delta_wall * 100.0, 1)
 
     def collect_stats(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        memory_mb, peak_memory_mb = process_memory_stats()
         payload: Dict[str, Any] = {
             "service_name": self.service_name,
             "client_version": __version__,
+            "hostname": _HOSTNAME,
+            "python_version": platform.python_version(),
             "threads": threading.active_count(),
-            "memory_mb": process_memory_mb(),
+            "memory_mb": memory_mb,
+            "peak_memory_mb": peak_memory_mb,
             "cpu": self._cpu_percent(),
+            "uptime_seconds": process_uptime_seconds(),
             "pid": os.getpid(),
         }
+        handles = process_handle_count()
+        if handles is not None:
+            payload["handles"] = handles
+        provider_extra = None
+        if self.extra_provider is not None:
+            try:
+                value = self.extra_provider()
+                if isinstance(value, dict):
+                    provider_extra = value
+            except Exception:  # noqa: BLE001 — метрики сервиса не должны ломать heartbeat
+                provider_extra = None
+        if provider_extra:
+            payload.update(provider_extra)
         if extra:
             payload.update(extra)
         return payload
@@ -542,6 +623,7 @@ def install(
     heartbeat_interval: float = 15.0,
     transport: Optional[Transport] = None,
     min_log_level: Optional[str] = None,
+    extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     forward_stderr: bool = True,
     tee: bool = True,
 ) -> ManagerClient:
@@ -558,6 +640,7 @@ def install(
             heartbeat_interval=heartbeat_interval,
             transport=transport,
             min_log_level=min_log_level,
+            extra_provider=extra_provider,
         )
         key = f"{os.getpid()}|{client.manager_url}|{client.service_name}"
         existing = _installed_clients.get(key)
@@ -617,5 +700,8 @@ __all__ = [
     "ManagerClient",
     "auto_install",
     "install",
+    "process_handle_count",
     "process_memory_mb",
+    "process_memory_stats",
+    "process_uptime_seconds",
 ]

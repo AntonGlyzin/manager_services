@@ -102,8 +102,13 @@ class ProcessService:
         threads = payload.get("threads")
         note_parts = []
         if mode == "push":
+            hostname = payload.get("hostname")
+            if hostname:
+                note_parts.append(f"host: {hostname}")
             if threads is not None:
                 note_parts.append(f"threads: {threads}")
+            if payload.get("handles") is not None:
+                note_parts.append(f"handles: {payload.get('handles')}")
             if svc.last_heartbeat_at:
                 note_parts.append(f"heartbeat: {svc.last_heartbeat_at}")
         elif mode == "external" and svc.health_url:

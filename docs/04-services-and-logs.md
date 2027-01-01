@@ -84,8 +84,10 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 нужны; `health_url` для `push` запрещён — 400).
 
 - Сервис отправляет `POST /api/heartbeat` (тело: `service_name` + статистика:
-  `threads`, `memory_mb`, `pid`, `cpu`, произвольные поля вроде `queue`/`rps`)
-  или `POST /api/services/<name>/heartbeat`. Менеджер сохраняет
+  `pid`, `threads`, `cpu`, `memory_mb`, `peak_memory_mb`, `uptime_seconds`,
+  `handles`, `hostname`, `python_version`, `client_version`, произвольные поля
+  вроде `queue`/`rps`; клиент может отдавать доп. метрики через
+  `extra_provider`) или `POST /api/services/<name>/heartbeat`. Менеджер сохраняет
   `last_heartbeat_at`, `heartbeat_payload` и ставит статус `online`.
 - Логи отправляются на `POST /api/services/<name>/logs` (`level`, `stream`,
   `msg`): ERROR/CRITICAL попадают в `logs/<name>.err.log`, WARNING/INFO/DEBUG —
