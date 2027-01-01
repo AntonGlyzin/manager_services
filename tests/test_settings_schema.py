@@ -88,6 +88,7 @@ def test_schema_covers_all_settings_and_derived_sets():
         "RAG_EMBED_MODEL",
         "RAG_RERANK_MODEL",
         "RAG_DEVICE",
+        "RAG_CPU_THREADS",
         "RAG_BM25_TOPK",
         "RAG_VECTOR_TOPK",
         "RAG_RERANK_CANDIDATES",
@@ -101,6 +102,7 @@ def test_schema_covers_all_settings_and_derived_sets():
         "LLM_MAX_RETRIES", "LLM_MAX_OUTPUT_TOKENS", "LLM_MAX_PROMPT_TOKENS",
         "LLM_LEASE_SECONDS", "LLM_MAX_ATTEMPTS", "AI_REQUESTS_LOG_MAX_BYTES",
         "SERVICE_HEALTH_FAILURES", "MANAGER_LOG_MAX_BYTES", "MANAGER_LOG_BACKUP_COUNT",
+        "RAG_CPU_THREADS",
     }
     assert FLOAT_KEYS == {
         "LLM_TIMEOUT", "LLM_TEMPERATURE", "LLM_CIRCUIT_COOLDOWN", "LLM_POLL_INTERVAL",

@@ -21,6 +21,9 @@ class Embedder:
 
     def __init__(self, config: RagConfig):
         # импорт ленивый: тянет torch, ставить/грузить долго
+        from .runtime import configure_model_threads
+
+        configure_model_threads()
         from sentence_transformers import SentenceTransformer
 
         self.config = config

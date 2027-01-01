@@ -13,6 +13,9 @@ class RagIndexPlugin(Plugin):
 
     name = "rag_index"
     title = "Переиндексировать RAG"
+    execution = "process"
+    invalidate_rag_after = True
+    restart_worker_after = True
     description = (
         "Собирает чанки из всех markdown-файлов knowledge/ (включая "
         "knowledge/<service>/), считает эмбеддинги, сохраняет индекс и "

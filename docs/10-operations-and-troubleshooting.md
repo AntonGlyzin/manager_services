@@ -332,8 +332,8 @@ Tabler (`data-bs-theme="dark"`), а `layout.html` переопределяет �
 
 - Дашборд → «Логи процесса» (stdout + stderr, автообновление 2.5 с);
 - файлы в `logs/`: `<service>.out.log`, `<service>.err.log` (JSONL для
-  сервисов под `sitecustomize`), `ai_worker.*`, `llama-server.*`,
-  `web_api.*` (если запущено через pm2);
+  сервисов под `sitecustomize`), `ai_worker.*`, `plugin_worker.*`,
+  `llama-server.*`, `web_api.*` (если запущено через pm2);
 - `logs/manager.log` (+ `manager.log.1…N`) — логи FastAPI/uvicorn и
   HTTP-запросов с ротацией (настраивается `MANAGER_LOG_MAX_BYTES` и
   `MANAGER_LOG_BACKUP_COUNT`); дублируются в консоль `run.py`;

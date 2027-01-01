@@ -174,18 +174,16 @@ class SettingsService:
 
     def _start_reindex(self) -> Optional[dict]:
         """Запустить фоновую переиндексацию RAG (или вернуть активную задачу)."""
-        plugin_cls = RagIndexPlugin
+        from application.plugin_runner import PluginRunner
+        from domain.errors import ConflictError
+
         try:
-            ctx = build_plugin_context(self.process_manager)
-            plugin = plugin_cls()
-            return self.job_manager.submit(
-                plugin_cls.name,
-                plugin_cls.title,
-                lambda progress: plugin.run(ctx, {}, progress),
-                lock_key=plugin_cls.lock_key_for({}),
+            return PluginRunner(self.job_manager, self.process_manager).submit_plugin(
+                RagIndexPlugin.name, {}
             )
-        except JobConflict as exc:
-            return exc.active_job.to_dict()
+        except ConflictError as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            return detail.get("job") or {"error": str(exc)}
 
     async def update(
         self,

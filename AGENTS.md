@@ -59,7 +59,10 @@ application/          # прикладной слой (use cases, без FastAPI
   worker_runner.py    # режимы AI Worker: run_once / run_loop (опрос очереди)
   process_service.py  # процессы: managed/pm2 + virtual-строки external/push с heartbeat-статистикой
   settings_service.py # сохранение настроек, перезапуск воркера, переиндексация
-  plugin_runner.py    # запуск плагинов и фоновых задач; jobs.py — JobManager (пониженный приоритет потоков)
+  plugin_runner.py    # запуск плагинов (thread/process) и фоновых задач; jobs.py — JobManager
+  plugin_worker.py    # постоянный managed-процесс plugin_worker (HTTP 127.0.0.1:8765) для execution="process"
+  plugin_process.py   # PluginProcessExecutor: веб → plugin_worker (прогресс/результат по HTTP)
+  plugin_protocol.py  # константы IPC (host/port/название процесса)
   tool_catalog.py     # каталог инструментов агента
   status_reconciler.py # реконсиляция Service.status с процессами + авто-инциденты/Telegram
   log_incident_watcher.py # ERROR/CRITICAL из logs/<svc>.err.log за окно → один инцидент
@@ -77,7 +80,8 @@ services/             # 5 демо-сервисов (plain-text логи, сме
 supervisor/
   sitecustomize.py    # JSONL-обёртка stdout/stderr + faulthandler (внедрение)
 rag/                  # RAG-конвейер + cache.py (кэш индекса по mtime), incident_notes.py,
-                      # index_lock.py; embeddings/reranker грузят модели из локального кэша HF
+                      # index_lock.py; embeddings/reranker грузят модели из локального кэша HF;
+                      # runtime.py — лимит CPU-потоков моделей (RAG_CPU_THREADS)
 db/                   # слой данных: SQLAlchemy 2.0 async + aiosqlite (WAL)
   models.py           # Service(+source_path, logging_type, start_command, autostart, mode, health_url,
                       #         last_heartbeat_at, heartbeat_payload), Incident, AiAnalysis, RestartHistory

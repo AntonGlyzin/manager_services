@@ -12,6 +12,7 @@ class RagSearchPlugin(Plugin):
 
     name = "rag_search"
     title = "Поиск по RAG-индексу"
+    execution = "process"
     description = (
         "Гибридный поиск по базе знаний (BM25 + векторное сходство, слияние RRF); "
         "при включённом реранкинге кандидаты пересортировываются cross-encoder'ом."

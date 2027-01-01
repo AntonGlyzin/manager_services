@@ -234,3 +234,17 @@ orphan `entities/demo-services` — добавлена входящая ссыл
 - 
 un.py: setup_manager_logging(args.log_level, color=args.color) до старта, uvicorn.run(..., log_config=None); web/app.py настраивает логи и при прямом запуске через uvicorn (в тестах пропуск).
 - Тесты: +	ests/test_app_logging.py (ротация, запись uvicorn/access и app-логов, идемпотентность); pytest -q → 89 passed.
+
+
+## [2027-01-01] feat | тяжёлые плагины в отдельном plugin_worker + лимит CPU-потоков RAG
+- Plugin.execution: 	hread (по умолчанию) / process (постоянный plugin_worker) / service (резерв); 
+ag_index, 
+ag_search, 
+ag_eval переведены на process; metadata отдаёт execution, в UI бейдж.
+- pplication/plugin_worker.py — managed-процесс супервизора (CORE_PROCESSES, логи logs/plugin_worker.*), локальный HTTP 127.0.0.1:8765: POST /jobs, GET /jobs/<id>, GET /health; очередь, прогресс, ошибки не роняют воркер; модели RAG кэшируются между запусками; актуальные настройки передаются в job payload.
+- pplication/plugin_process.py — PluginProcessExecutor: ленивый старт воркера через супервизор, ожидание /health, поллинг прогресса в JobManager, ошибки/потеря задачи; PluginRunner для process-плагинов применяет invalidate_rag_after/
+estart_worker_after в веб-процессе.
+- 
+ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0 — авто): env OMP/MKL/OpenBLAS + 	orch.set_num_threads; вызывается в Embedder/Reranker, plugin_worker и ai_worker.
+- SettingsService _start_reindex идёт через PluginRunner (переиндексация тоже в воркере).
+- Тесты: +	ests/test_plugin_process.py (реальный воркер/прогресс/ошибки, маршрутизация runner, service-режим, лимит потоков); pytest -q → 93 passed.

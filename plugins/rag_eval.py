@@ -24,6 +24,7 @@ class RagEvalPlugin(Plugin):
 
     name = "rag_eval"
     title = "Оценка на golden set"
+    execution = "process"
     description = (
         "Сравнивает гибридный поиск и гибридный поиск с реранкингом на "
         "data/golden_set.json: hit@1/3/5, MRR и список промахов."

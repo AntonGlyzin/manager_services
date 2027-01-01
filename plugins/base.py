@@ -66,6 +66,13 @@ class PluginContext:
             self.invalidate_rag()
 
 
+# Где выполняется плагин:
+# - thread  — поток веб-процесса (лёгкие операции, быстрый старт);
+# - process — постоянный plugin_worker (CPU-тяжёлые: RAG/модели);
+# - service — долгоживущий managed-процесс (зарезервировано, не через /run).
+PLUGIN_EXECUTION_MODES = ("thread", "process", "service")
+
+
 class Plugin(ABC):
     """Базовый класс плагина."""
 
@@ -73,6 +80,11 @@ class Plugin(ABC):
     title: str = ""
     description: str = ""
     category: str = "general"
+    execution: str = "thread"
+    # Для execution="process": после успешного запуска менеджер сам
+    # сбросит кэш RAG и перезапустит AI Worker (колбэки ctx в воркере недоступны).
+    invalidate_rag_after: bool = False
+    restart_worker_after: bool = False
     # ключ блокировки по умолчанию — имя плагина; для задач по сервису можно
     # переопределить через метод lock_key_for(params)
     params: List[PluginParam] = []
@@ -140,5 +152,6 @@ class Plugin(ABC):
             "title": cls.title,
             "description": cls.description,
             "category": cls.category,
+            "execution": cls.execution,
             "params": [p.to_dict() for p in cls.params],
         }

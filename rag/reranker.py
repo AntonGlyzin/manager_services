@@ -16,6 +16,9 @@ class Reranker:
     """Обёртка над sentence_transformers.CrossEncoder."""
 
     def __init__(self, config: RagConfig):
+        from .runtime import configure_model_threads
+
+        configure_model_threads()
         from sentence_transformers import CrossEncoder
 
         self.config = config

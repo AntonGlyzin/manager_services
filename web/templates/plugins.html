@@ -9,7 +9,7 @@
 <div class="grid-2">
 {% for p in plugins %}
   <div class="panel plugin-card" data-plugin="{{ p.name }}">
-    <h3>{{ p.title }} <span class="pill mono">{{ p.name }}</span></h3>
+    <h3>{{ p.title }} <span class="pill mono">{{ p.name }}</span> <span class="pill mono">{{ p.execution or 'thread' }}</span></h3>
     <p class="muted small">{{ p.description }}</p>
     <form class="plugin-form" data-plugin="{{ p.name }}">
       {% for param in p.params %}

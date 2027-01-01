@@ -578,6 +578,15 @@ _SPECS: Tuple[SettingSpec, ...] = (
         label="Устройство (cpu/cuda)",
     ),
     SettingSpec(
+        key="RAG_CPU_THREADS",
+        type="int",
+        default="2",
+        group="rag_search",
+        label="Потоки CPU для моделей RAG (torch/OpenMP; 0 — авто)",
+        help="Ограничивает число потоков эмбеддингов и реранкера, чтобы не занимать все ядра и оставить CPU FastAPI.",
+        allow_zero=True,
+    ),
+    SettingSpec(
         key="RAG_BM25_TOPK",
         type="int",
         default="10",

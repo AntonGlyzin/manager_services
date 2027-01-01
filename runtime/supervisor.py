@@ -23,7 +23,7 @@ from .backends.pm2 import Pm2Backend
 from .process import LOGS_DIR, ROOT, ManagedProcess, build_service_process
 
 # Имена процессов, которыми управляет сама веб-консоль (не сервисы из БД).
-CORE_PROCESSES = ("ai_worker", "llama_server")
+CORE_PROCESSES = ("ai_worker", "llama_server", "plugin_worker")
 
 
 class ProcessSupervisor:
@@ -57,6 +57,16 @@ class ProcessSupervisor:
                 cwd=ROOT,
                 out_log=logs / "ai_worker.out.log",
                 err_log=logs / "ai_worker.err.log",
+            )
+        )
+        self._managed.add(
+            ManagedProcess(
+                name="plugin_worker",
+                title="Plugin Worker (тяжёлые плагины)",
+                command=[sys.executable, "-m", "application.plugin_worker"],
+                cwd=ROOT,
+                out_log=logs / "plugin_worker.out.log",
+                err_log=logs / "plugin_worker.err.log",
             )
         )
         self._refresh_llm_process()

@@ -62,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # Sentry включается только если задан SENTRY_DSN (иначе no-op)
     init_sentry("ai_worker")
+    # Ограничиваем CPU-потоки моделей RAG в процессе воркера (RAG_CPU_THREADS).
+    from rag.runtime import configure_model_threads
+
+    configure_model_threads(import_torch=False)
     discover_tools(force=True)
 
     config = AiConfig()

@@ -92,6 +92,7 @@
 | `RAG_EMBED_MODEL` | `intfloat/multilingual-e5-small` |
 | `RAG_RERANK_MODEL` | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` |
 | `RAG_DEVICE` | `cpu` |
+| `RAG_CPU_THREADS` | `2` | Потоки CPU для моделей RAG (torch/OpenMP; `0` — авто: половина ядер, не больше 4) |
 | `RAG_BM25_TOPK` | `10` |
 | `RAG_VECTOR_TOPK` | `10` |
 | `RAG_RERANK_CANDIDATES` | `10` |

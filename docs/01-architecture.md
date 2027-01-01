@@ -27,7 +27,7 @@ LLM-агента. Код наблюдаемых сервисов менять н
 | Прикладной слой | `application/` | Use cases без FastAPI: каталог сервисов, инциденты и их очередь, процессный сервис, настройки, плагины, фоновые задачи `JobManager`, фоновые мониторы |
 | Менеджер процессов | `runtime/` | `ProcessSupervisor` (политика, autostart, статусы), `ManagedProcess`, `lifecycle.py` (State), `backends/` (managed + pm2), `platform/windows.py` (Job Object/taskkill), `logs.py`, `priority.py` (понижение приоритета фоновых потоков) |
 | Настройки | `settings/` (`schema.py`, `store.py`, `env.py`), фасад `app_config.py` | Единая схема параметров/групп UI, валидация, атомарная запись `.env`, секреты не отдаются в API |
-| Плагины | `plugins/` | Автоподключаемые классы `Plugin`: RAG-индекс/поиск/оценка, сбор логов, проверка LLM |
+| Плагины | `plugins/`, `application/plugin_worker.py`, `application/plugin_process.py` | Автоподключаемые классы `Plugin` (`execution=thread|process|service`): RAG-индекс/поиск/оценка, сбор логов, проверка LLM; тяжёлые (`process`) — в постоянном managed-процессе `plugin_worker`; лимит CPU-потоков `RAG_CPU_THREADS` |
 | Сбор шаблонов логов | `logscan/` | AST-парсеры `python_logging`, `sitecustomize`, `custom`; запись markdown в `knowledge/` |
 | RAG | `rag/` | Чанкинг markdown, эмбеддинги e5, BM25 + FAISS/вектор (RRF), cross-encoder, оценка, кэш индекса, файловый лок |
 | AI Worker и агент | `ai/worker.py` (CLI), `application/incident_queue.py`, `application/incident_processor.py`, `ai/agent.py`, `ai/tools/`, `ai/llm/` | Очередь инцидентов (claim/lease/fencing в `IncidentRepository`), агентный цикл, LLM-клиент, инструменты, журнал запросов |
