@@ -79,7 +79,7 @@ def test_manager_client_from_env_and_stderr_redirect(monkeypatch):
 
 
 def test_manager_client_forwards_existing_logging_handlers():
-    """StreamHandler, созданный до start(), тоже должен слать логи в менеджер."""
+    """StreamHandler, созданный до start(), тоже уходит в менеджер; INFO/WARNING фильтруются по умолчанию."""
     import logging
 
     calls: list[tuple[str, dict, dict]] = []
@@ -98,18 +98,113 @@ def test_manager_client_forwards_existing_logging_handlers():
     old_stderr = sys.stderr
     try:
         client.redirect_stderr(tee=False)
-        logger.error("database connection failed")
+        logger.info("starting request")
         logger.warning("slow request")
+        logger.error("database connection failed")
     finally:
         client.stop(restore_stderr=True)
         logger.removeHandler(handler)
         handler.close()
         sys.stderr = old_stderr
     log_calls = [c for c in calls if c[0].endswith("/logs")]
-    assert len(log_calls) == 2
+    assert len(log_calls) == 1
     assert log_calls[0][1]["level"] == "ERROR"
     assert "database connection failed" in log_calls[0][1]["msg"]
-    assert log_calls[1][1]["level"] == "WARNING"
+
+    # Явно пониженный порог (WARNING) пропускает WARNING+ERROR, но не INFO.
+    calls2: list[tuple[str, dict, dict]] = []
+    logger2 = logging.getLogger("manager_client_test_logger_warning")
+    logger2.propagate = False
+    logger2.setLevel(logging.DEBUG)
+    handler2 = logging.StreamHandler()
+    logger2.addHandler(handler2)
+    client2 = ManagerClient(
+        "svc_log_warn",
+        transport=lambda url, payload, headers: (calls2.append((url, payload, headers)) or True, "ok"),
+        min_log_level="WARNING",
+    )
+    old_stderr = sys.stderr
+    try:
+        client2.redirect_stderr(tee=False)
+        logger2.info("ignored info")
+        logger2.warning("slow request")
+        logger2.error("database connection failed")
+    finally:
+        client2.stop(restore_stderr=True)
+        logger2.removeHandler(handler2)
+        handler2.close()
+        sys.stderr = old_stderr
+    log_calls2 = [c for c in calls2 if c[0].endswith("/logs")]
+    assert [c[1]["level"] for c in log_calls2] == ["WARNING", "ERROR"]
+
+
+def test_manager_client_min_log_level_default_and_env_filter():
+    calls: list[tuple[str, dict, dict]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        return True, "ok"
+
+    client = ManagerClient("svc_levels", transport=transport)
+    assert client.min_log_level == "ERROR"
+    assert client.send_log("INFO", "i") is True
+    assert client.send_log("WARNING", "w") is True
+    assert calls == []
+    assert client.send_log("ERROR", "e") is True
+    assert calls[-1][1]["level"] == "ERROR"
+
+    client_warn = ManagerClient("svc_levels2", transport=transport, min_log_level="WARNING")
+    assert client_warn.send_log("DEBUG", "d") is True
+    assert client_warn.send_log("INFO", "i") is True
+    assert calls[-1][1]["msg"] == "e"
+    assert client_warn.send_log("WARN", "w") is True
+    assert calls[-1][1]["level"] == "WARNING" and calls[-1][1]["msg"] == "w"
+
+    old_env = os.environ.get("MANAGER_LOG_LEVEL")
+    os.environ["MANAGER_LOG_LEVEL"] = "INFO"
+    try:
+        env_client = ManagerClient.from_env("svc_env_level", transport=transport)
+        assert env_client.min_log_level == "INFO"
+    finally:
+        if old_env is None:
+            os.environ.pop("MANAGER_LOG_LEVEL", None)
+        else:
+            os.environ["MANAGER_LOG_LEVEL"] = old_env
+
+
+def test_install_is_idempotent_and_auto_install_skips_tests(monkeypatch):
+    from manager_client import auto_install, install
+
+    calls: list[tuple[str, dict, dict]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        return True, "ok"
+
+    # В тестовом процессе (APP_ENV=test/PYTEST_CURRENT_TEST) auto_install — no-op
+    assert auto_install("svc_auto", transport=transport) is None
+
+    c1 = install(
+        "svc_install",
+        transport=transport,
+        heartbeat_interval=60.0,
+        forward_stderr=False,
+    )
+    c2 = install(
+        "svc_install",
+        transport=transport,
+        heartbeat_interval=60.0,
+        forward_stderr=False,
+    )
+    try:
+        assert c1 is c2
+        assert c1._thread is not None and c1._thread.is_alive()
+    finally:
+        c1.stop(restore_stderr=False)
+
+    # Явное отключение через env
+    monkeypatch.setenv("MANAGER_CLIENT_DISABLED", "1")
+    assert auto_install("svc_auto", transport=transport) is None
 
 
 def test_process_memory_and_cpu_helpers():

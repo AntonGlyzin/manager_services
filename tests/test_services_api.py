@@ -5,7 +5,7 @@ from __future__ import annotations
 from conftest import unique_name
 
 
-def test_services_incidents_processes_api_flow(client):
+def test_services_incidents_processes_api_flow(client, monkeypatch):
     name = unique_name("api")
     response = client.post("/api/services", json={"name": name, "source_path": ""})
     assert response.status_code == 201, response.text
@@ -96,17 +96,28 @@ def test_services_incidents_processes_api_flow(client):
         json={"level": "ERROR", "stream": "stderr", "msg": "push error test"},
     )
     assert log_resp.status_code == 200 and log_resp.json()["file"].endswith(".err.log")
+    # По умолчанию push-логи ниже ERROR отбрасываются (PUSH_LOG_MIN_LEVEL=ERROR)
     warn_resp = client.post(
         f"/api/services/{push_name}/logs",
         json={"level": "WARNING", "stream": "stderr", "msg": "push warn test"},
     )
-    assert warn_resp.status_code == 200 and warn_resp.json()["file"].endswith(".out.log")
+    assert warn_resp.status_code == 200
+    assert warn_resp.json()["skipped"] is True and warn_resp.json()["file"] is None
     from app_paths import LOGS_DIR
 
     err_path = LOGS_DIR / f"{push_name}.err.log"
     out_path = LOGS_DIR / f"{push_name}.out.log"
     try:
         assert "push error test" in err_path.read_text(encoding="utf-8")
+        assert not out_path.exists()
+        # Если порог понизить в настройках — WARNING снова принимается
+        monkeypatch.setenv("PUSH_LOG_MIN_LEVEL", "WARNING")
+        warn_resp2 = client.post(
+            f"/api/services/{push_name}/logs",
+            json={"level": "WARNING", "stream": "stderr", "msg": "push warn test"},
+        )
+        assert warn_resp2.status_code == 200
+        assert warn_resp2.json()["file"].endswith(".out.log")
         assert "push warn test" in out_path.read_text(encoding="utf-8")
     finally:
         for path in (err_path, out_path):

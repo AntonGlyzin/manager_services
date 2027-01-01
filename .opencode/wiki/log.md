@@ -262,3 +262,9 @@ ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0
 - Внешние инструменты из `ai_tools/` по умолчанию `isolation="process"`: запуск в отдельном процессе `ai/tool_runner.py` (в exe — `--tool-runner`), жёсткий kill по таймауту, собственный `AsyncSession`/ToolContext (`ctx.rag=None`); можно явно `isolation="inprocess"`. Синхронный блокирующий код внешнего tool больше не вешает event loop AI Worker.
 - Push: приём логов `POST /api/services/<name>/logs` пишет файл через `asyncio.to_thread` (не блокирует event loop); `HeartbeatService` обновляет уже загруженный сервис (`ServiceRepository.apply_heartbeat`) — один SELECT вместо двух.
 - Тесты: +`tests/test_tool_timeout.py` (async timeout, изолированный процесс, kill синхронного зависания), +`tests/test_push_load.py` (9 push-сервисов одновременно); `pytest -q` → 100 passed.
+
+
+## [2027-01-01] feat | фильтр INFO-логов push и упрощённый запуск manager_client
+- Настройка менеджера `PUSH_LOG_MIN_LEVEL` (select, по умолчанию `ERROR`): `LogIngestService` отбрасывает логи push-сервисов ниже порога и возвращает `{"skipped": true}`; managed-сервисы не затрагиваются. WARN/FATAL нормализуются.
+- `manager_client`: `min_log_level` (по умолчанию `ERROR`, env `MANAGER_LOG_LEVEL`) — INFO/WARNING не отправляются, пока порог не понижен; фильтрация в `send_log` (штатно возвращает True). Новый `auto_install()` для `settings.py`: идемпотентный, no-op в тестах (`APP_ENV=test`/`PYTEST_CURRENT_TEST`) и при `MANAGER_CLIENT_DISABLED=1`/`MANAGER_CLIENT_ENABLED=0`; `install()` идемпотентен по ключу процесса/URL/сервиса и принимает `transport`/`min_log_level`/`forward_stderr`/`tee`.
+- Документация: `client/README.md`, `docs/04-services-and-logs.md`, `README.md`; тесты обновлены (+фильтр уровней, `install`/`auto_install`, порог сервера через env); `pytest -q` → 102 passed.

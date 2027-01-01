@@ -73,6 +73,7 @@ def test_schema_covers_all_settings_and_derived_sets():
         "SERVICE_HEALTH_TIMEOUT",
         "SERVICE_HEALTH_FAILURES",
         "SERVICE_HEARTBEAT_TTL",
+        "PUSH_LOG_MIN_LEVEL",
         "LOG_INCIDENT_ENABLED",
         "LOG_INCIDENT_WINDOW_SECONDS",
         "MANAGER_LOG_MAX_BYTES",

@@ -36,6 +36,25 @@ from typing import Any, Callable, Dict, Optional, Tuple
 Transport = Callable[[str, Dict[str, Any], Dict[str, str]], Tuple[bool, str]]
 
 _LEVEL_RE = re.compile(r"\b(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)\b", re.IGNORECASE)
+_LOG_LEVEL_RANK = {
+    "DEBUG": 10,
+    "INFO": 20,
+    "WARNING": 30,
+    "ERROR": 40,
+    "CRITICAL": 50,
+}
+
+
+def _normalize_log_level(value: Any, default: str = "ERROR") -> str:
+    """Привести уровень лога к одному из DEBUG/INFO/WARNING/ERROR/CRITICAL."""
+    if value is None or not str(value).strip():
+        return default
+    raw = str(value).strip().upper()
+    if raw == "WARN":
+        return "WARNING"
+    if raw == "FATAL":
+        return "CRITICAL"
+    return raw if raw in _LOG_LEVEL_RANK else default
 
 
 def process_memory_mb() -> float:
@@ -146,6 +165,7 @@ class ManagerClient:
         heartbeat_interval: float = 15.0,
         transport: Optional[Transport] = None,
         error_log_interval: float = 60.0,
+        min_log_level: str = "ERROR",
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
@@ -153,6 +173,10 @@ class ManagerClient:
         self.timeout = timeout
         self.heartbeat_interval = max(1.0, float(heartbeat_interval))
         self.error_log_interval = max(0.0, float(error_log_interval))
+        # По умолчанию пересылаем только ошибки (ERROR/CRITICAL): по ним
+        # создаются инциденты, а INFO/WARNING не засоряют сеть и файлы логов.
+        self.min_log_level = _normalize_log_level(min_log_level, "ERROR")
+        self._min_log_rank = _LOG_LEVEL_RANK[self.min_log_level]
         self._transport = transport or self._http_post
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -180,6 +204,7 @@ class ManagerClient:
         token: Optional[str] = None,
         heartbeat_interval: float = 15.0,
         transport: Optional[Transport] = None,
+        min_log_level: Optional[str] = None,
     ) -> "ManagerClient":
         name = (
             service_name
@@ -189,12 +214,18 @@ class ManagerClient:
         )
         url = manager_url or os.environ.get("MANAGER_URL", "http://127.0.0.1:8000")
         tok = token if token is not None else os.environ.get("APP_TOKEN", "")
+        level = (
+            min_log_level
+            if min_log_level is not None
+            else os.environ.get("MANAGER_LOG_LEVEL", "ERROR")
+        )
         return cls(
             name,
             url,
             tok,
             heartbeat_interval=heartbeat_interval,
             transport=transport,
+            min_log_level=level,
         )
 
     # --- транспорт ---
@@ -336,14 +367,23 @@ class ManagerClient:
         stream: str = "stderr",
         extra: Optional[Dict[str, Any]] = None,
     ) -> bool:
-        """Отправить одну запись лога в менеджер (err.log/out.log по уровню)."""
+        """Отправить одну запись лога в менеджер (err.log/out.log по уровню).
+
+        Записи ниже ``min_log_level`` (по умолчанию ERROR) не отправляются;
+        возвращается True как признак штатной фильтрации.
+        """
+        normalized = _normalize_log_level(
+            level, default="ERROR" if not str(level or "").strip() else "INFO"
+        )
+        if _LOG_LEVEL_RANK[normalized] < self._min_log_rank:
+            return True
         path = (
             "/api/services/"
             + urllib.parse.quote(self.service_name, safe="")
             + "/logs"
         )
         payload: Dict[str, Any] = {
-            "level": str(level or "ERROR").upper(),
+            "level": normalized,
             "stream": stream,
             "msg": str(message),
         }
@@ -490,22 +530,92 @@ class ManagerClient:
             self._saved_stderr = None
 
 
+_installed_clients: Dict[str, ManagerClient] = {}
+_install_lock = threading.Lock()
+
+
 def install(
     service_name: Optional[str] = None,
     *,
     manager_url: Optional[str] = None,
     token: Optional[str] = None,
     heartbeat_interval: float = 15.0,
+    transport: Optional[Transport] = None,
+    min_log_level: Optional[str] = None,
+    forward_stderr: bool = True,
+    tee: bool = True,
 ) -> ManagerClient:
-    """Удобная точка входа: создать клиент и сразу запустить push."""
-    client = ManagerClient.from_env(
-        service_name,
-        manager_url=manager_url,
-        token=token,
-        heartbeat_interval=heartbeat_interval,
-    )
-    client.start()
-    return client
+    """Удобная точка входа: создать клиент и сразу запустить push.
+
+    Повторный вызов в том же процессе с теми же сервисом/URL возвращает уже
+    запущенный клиент (не плодит потоки heartbeat).
+    """
+    with _install_lock:
+        client = ManagerClient.from_env(
+            service_name,
+            manager_url=manager_url,
+            token=token,
+            heartbeat_interval=heartbeat_interval,
+            transport=transport,
+            min_log_level=min_log_level,
+        )
+        key = f"{os.getpid()}|{client.manager_url}|{client.service_name}"
+        existing = _installed_clients.get(key)
+        if (
+            existing is not None
+            and existing._thread is not None
+            and existing._thread.is_alive()
+        ):
+            return existing
+        client.start(forward_stderr=forward_stderr, tee=tee)
+        _installed_clients[key] = client
+        return client
 
 
-__all__ = ["ManagerClient", "install", "process_memory_mb"]
+def _is_testing_process() -> bool:
+    """Тесты/APP_ENV=test: упрощённый авто-запуск не должен стартовать потоки."""
+    env = os.environ
+    if env.get("PYTEST_CURRENT_TEST"):
+        return True
+    if env.get("APP_ENV", "").strip().lower() == "test":
+        return True
+    return env.get("APP_TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def auto_install(
+    service_name: Optional[str] = None,
+    **kwargs: Any,
+) -> Optional[ManagerClient]:
+    """Упрощённый запуск из ``settings.py`` сервиса.
+
+    Запускает push-клиент, если не тестовый процесс и не задан
+    ``MANAGER_CLIENT_DISABLED=1``/``MANAGER_CLIENT_ENABLED=0``. Повторный вызов
+    идемпотентен. Возвращает клиент или ``None`` (если запуск отключён/тесты).
+    """
+    env = os.environ
+    if _is_testing_process():
+        return None
+    if env.get("MANAGER_CLIENT_DISABLED", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return None
+    enabled = env.get("MANAGER_CLIENT_ENABLED")
+    if enabled is not None and enabled.strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return None
+    return install(service_name, **kwargs)
+
+
+__all__ = [
+    "ManagerClient",
+    "auto_install",
+    "install",
+    "process_memory_mb",
+]

@@ -26,3 +26,48 @@ client.start()                            # heartbeat в фоне + stderr -> м
 В сервисе должен быть создан сервис с `mode=push` (см. `/api/services` или
 веб-консоль). Если сервис запускается менеджером (`mode=managed`), клиент не
 нужен — логи и процесс собираются супервизором.
+
+### Упрощённый запуск (одной строкой в `settings.py`)
+
+Явный вызов лучше голого `import` (импорт не должен запускать потоки и сеть):
+
+```python
+# settings.py сервиса (как можно раньше после настройки логирования)
+from manager_client import auto_install
+
+client = auto_install("sAuth")  # heartbeat + перехват stderr/logging
+```
+
+`auto_install`:
+- идемпотентен (повторный вызов возвращает уже запущенный клиент);
+- ничего не делает в тестах (`APP_ENV=test`, `APP_TESTING=1`,
+  `PYTEST_CURRENT_TEST`) и при `MANAGER_CLIENT_DISABLED=1` или
+  `MANAGER_CLIENT_ENABLED=0`;
+- параметры можно передать аргументами (`manager_url`, `token`,
+  `heartbeat_interval`, `min_log_level`, ...), остальное берётся из env.
+
+Если нужен безусловный запуск — `from manager_client import install;
+client = install("sAuth")`.
+
+## Какие логи отправляются
+
+По умолчанию пересылаются только **ERROR/CRITICAL** (`min_log_level="ERROR"`):
+по ним создаются инциденты, а INFO/WARNING не засоряют сеть и файлы логов.
+Порог можно изменить аргументом `min_log_level="WARNING"` (или `INFO`/`DEBUG`)
+либо переменной окружения `MANAGER_LOG_LEVEL`. Явный `send_log("INFO", ...)`
+ниже порога тоже не отправляется (возвращает `True` как штатная фильтрация).
+
+На стороне менеджера есть аналогичная настройка `PUSH_LOG_MIN_LEVEL` (в
+`/settings`, по умолчанию `ERROR`): логи push-сервисов ниже порога отбрасываются
+при приёме. Чтобы собирать WARNING, поднимите порог и здесь, и в клиенте.
+
+## Переменные окружения
+
+- `MANAGER_URL` — адрес менеджера (по умолчанию `http://127.0.0.1:8000`);
+- `APP_TOKEN` — токен, если включена авторизация менеджера;
+- `SERVICE_NAME` / `MANAGER_SERVICE_NAME` — имя сервиса (должно совпадать с
+  именем в менеджере);
+- `MANAGER_LOG_LEVEL` — минимальный уровень пересылаемых логов
+  (`DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL`, по умолчанию `ERROR`);
+- `MANAGER_CLIENT_DISABLED=1` / `MANAGER_CLIENT_ENABLED=0` — отключить
+  `auto_install` (например, для management-команд).

@@ -89,7 +89,10 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
   `last_heartbeat_at`, `heartbeat_payload` и ставит статус `online`.
 - Логи отправляются на `POST /api/services/<name>/logs` (`level`, `stream`,
   `msg`): ERROR/CRITICAL попадают в `logs/<name>.err.log`, WARNING/INFO/DEBUG —
-  в `logs/<name>.out.log`.
+  в `logs/<name>.out.log`. По умолчанию принимаются только ERROR/CRITICAL
+  (настройка `PUSH_LOG_MIN_LEVEL=ERROR`: по ошибкам создаются инциденты, а
+  INFO/WARNING не засоряют диск); остальные уровни отбрасываются с
+  `{"skipped": true}`. Для managed-сервисов фильтр не применяется.
 - Консоль не запускает процесс; в таблице процессов показывается виртуальная
   строка `push` со статистикой из последнего heartbeat (CPU, память, PID,
   потоки, время heartbeat).
@@ -120,24 +123,30 @@ pip install https://github.com/AntonGlyzin/manager_services/releases/download/v0
 настройки логирования; `try/except`, чтобы клиент не ронял сервис):
 
 ```python
-from manager_client import ManagerClient
+from manager_client import auto_install
 
-client = ManagerClient.from_env("sAuth")  # MANAGER_URL, APP_TOKEN, SERVICE_NAME
-client.start()                            # heartbeat в фоне + stderr → менеджер
+client = auto_install("sAuth")  # можно разместить в settings.py сервиса
 ```
+
+`auto_install` идемпотентен и ничего не делает в тестах (`APP_ENV=test` /
+`PYTEST_CURRENT_TEST`) и при `MANAGER_CLIENT_DISABLED=1` (или
+`MANAGER_CLIENT_ENABLED=0`); безусловный вариант — `install("sAuth")` или
+`ManagerClient.from_env("sAuth"); client.start()`. Настройки подключения —
+переменные окружения `MANAGER_URL` (по умолчанию `http://127.0.0.1:8000`),
+`APP_TOKEN` (если включена авторизация), `SERVICE_NAME` и `MANAGER_LOG_LEVEL`
+(порог пересылаемых логов, по умолчанию `ERROR` — только ERROR/CRITICAL).
 
 `ManagerClient` сам шлёт heartbeat раз в `heartbeat_interval` (15 с):
 `client_version`, `threads`, `memory_mb`, `cpu` (% загрузки процесса с прошлого
 замера, 100% = одно ядро), `pid`. Он перехватывает `stderr` (tee в консоль), а также
 подключает уже созданные `logging.StreamHandler` (например, `ConsoleHandler`,
 созданный до `client.start()`) — уровень записи берётся из `record.levelname`.
+Логи ниже `min_log_level` (по умолчанию `ERROR`) не отправляются; порог можно
+задать аргументом `min_log_level` или `MANAGER_LOG_LEVEL`.
 Если менеджер
 недоступен, клиент не бросает сервис в лавину ошибок: диагностика пишется в
 исходный stderr с троттлингом (по умолчанию не чаще раза в 60 с на текст
 ошибки), а отправка на короткое время приостанавливается (backoff до 15 с).
-Настройки подключения — переменные окружения `MANAGER_URL` (по умолчанию
-`http://127.0.0.1:8000`), `APP_TOKEN` (если включена авторизация) и
-`SERVICE_NAME`.
 
 `managed`-сервисам клиент не нужен (процесс и логи собирает супервизор
 менеджера); `push` — для сервисов со своим жизненным циклом, отдельным venv или
@@ -155,8 +164,8 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 Общие настройки мониторинга режимов (`/settings` или `.env`):
 `SERVICE_HEALTH_INTERVAL`, `SERVICE_HEALTH_TIMEOUT`, `SERVICE_HEALTH_FAILURES`,
-`SERVICE_HEARTBEAT_TTL`, `AUTO_INCIDENT_ENABLED`, `AUTO_INCIDENT_COOLDOWN`,
-`TELEGRAM_ENABLED`/`TELEGRAM_CHAT_ID`/`TELEGRAM_BOT_TOKEN`.
+`SERVICE_HEARTBEAT_TTL`, `PUSH_LOG_MIN_LEVEL`, `AUTO_INCIDENT_ENABLED`,
+`AUTO_INCIDENT_COOLDOWN`, `TELEGRAM_ENABLED`/`TELEGRAM_CHAT_ID`/`TELEGRAM_BOT_TOKEN`.
 
 ## Запуск и остановка managed-процесса сервиса
 

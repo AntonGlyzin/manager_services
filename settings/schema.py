@@ -456,6 +456,25 @@ _SPECS: Tuple[SettingSpec, ...] = (
         help="Если сервис не присылает POST /api/services/<name>/heartbeat дольше TTL — он считается offline.",
     ),
     SettingSpec(
+        key="PUSH_LOG_MIN_LEVEL",
+        type="select",
+        default="ERROR",
+        group="monitoring",
+        label="Минимальный уровень логов push-сервисов",
+        options=(
+            ("DEBUG", "DEBUG (все логи)"),
+            ("INFO", "INFO и выше"),
+            ("WARNING", "WARNING и выше"),
+            ("ERROR", "только ERROR/CRITICAL"),
+            ("CRITICAL", "только CRITICAL"),
+        ),
+        help=(
+            "Логи push-сервисов ниже выбранного уровня отбрасываются при приёме "
+            "(по умолчанию только ошибки — по ним создаются инциденты). "
+            "Managed-сервисы пишут все уровни как раньше."
+        ),
+    ),
+    SettingSpec(
         key="LOG_INCIDENT_ENABLED",
         type="bool",
         default="1",

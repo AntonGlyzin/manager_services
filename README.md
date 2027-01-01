@@ -112,7 +112,7 @@ manager_client-*.whl` в venv сервиса. Подробнее — `docs/04-se
 |---|---|---|---|
 | `managed` | Консоль запускает процесс из `source_path`/`start_command`; stdout/stderr → `logs/<name>.out.log`/`.err.log` (JSONL через `sitecustomize`) | Путь к исходникам, тип логирования, команда запуска (опц.), автозапуск | Падение/ошибка → статус `errored`, auto-инцидент, Telegram |
 | `external` | Консоль периодически делает GET по `health_url`; процесс не запускает | Только `health_url` | После `SERVICE_HEALTH_FAILURES` неудач → `offline`, инцидент, Telegram |
-| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` | Ничего, кроме имени (URL/путь не нужны) | Нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram |
+| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` (по умолчанию только ERROR/CRITICAL) | Ничего, кроме имени (URL/путь не нужны) | Нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram |
 
 Для `push` подключите пакет `manager-client` (только stdlib, wheel в GitHub
 Releases и в архиве дистрибутива; исходники — `client/`):
@@ -122,11 +122,15 @@ pip install manager_client-*.whl
 ```
 
 ```python
-from manager_client import ManagerClient
+from manager_client import auto_install
 
-client = ManagerClient.from_env("sAuth")  # MANAGER_URL / APP_TOKEN / SERVICE_NAME
-client.start()                            # heartbeat в фоне + stderr → менеджер
+client = auto_install("sAuth")  # MANAGER_URL / APP_TOKEN / SERVICE_NAME;
+                                  # heartbeat + stderr/logging (по умолчанию только ERROR/CRITICAL)
 ```
+
+`auto_install` идемпотентен, не запускается в тестах и отключается через
+`MANAGER_CLIENT_DISABLED=1`; безусловный вариант — `install("sAuth")` или
+`ManagerClient.from_env("sAuth"); client.start()`.
 
 ### Структура репозитория
 
