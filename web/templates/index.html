@@ -168,6 +168,25 @@
         при недоступности создаётся инцидент.
       </div>
     </div>
+    <div id="svc-field-control">
+      <label for="svc-control-type">Управление по имени (для push-сервиса)</label>
+      <select id="svc-control-type">
+        <option value="none">none — не управлять из консоли</option>
+        <option value="windows_service">windows_service — служба Windows (sc.exe)</option>
+        <option value="systemd">systemd — unit systemd (systemctl)</option>
+        <option value="pm2">pm2 — процесс pm2</option>
+      </select>
+      <div id="svc-control-target-wrap" style="margin-top:8px">
+        <label for="svc-control-target">Имя службы / systemd unit / процесса pm2</label>
+        <input type="text" id="svc-control-target" placeholder="например: sAuthService, sAuth.service, sAuth">
+      </div>
+      <div class="muted small" style="margin-top:4px">
+        Команды выполняются на машине менеджера: sc.exe start/stop/query,
+        systemctl start/stop/restart или pm2 start/stop/restart. Нужны права на
+        управление службой. После ручного запуска/рестарта heartbeat-монитор
+        делает паузу (SERVICE_CONTROL_GRACE), чтобы сервис успел подняться.
+      </div>
+    </div>
     <label class="checkbox-row" style="margin-top:10px" id="svc-field-autostart">
       <input type="checkbox" id="svc-autostart">
       <span>Запускать автоматически вместе с веб-приложением</span>
@@ -283,10 +302,11 @@ function renderProcesses(items) {
   body.innerHTML = items.map(function (p) {
     const source = p.source || 'managed';
     const managed = source === 'managed';
+    const controllable = managed || !!p.controllable;
     const mode = p.mode || source;
     const sel = selectedProcess === p.name ? ' selected' : '';
     const status = p.status || 'unknown';
-    const actions = managed
+    const actions = controllable
       ? '<div class="btn-group">' +
         '<button type="button" class="small secondary" data-proc-action="start" data-proc="' + esc(p.name) + '">▶</button>' +
         '<button type="button" class="small secondary" data-proc-action="stop" data-proc="' + esc(p.name) + '">■</button>' +
@@ -442,8 +462,11 @@ function openServiceModal(service) {
   document.getElementById('svc-cmd').value = service ? (service.start_command || '') : '';
   document.getElementById('svc-mode').value = service ? (service.mode || 'managed') : 'managed';
   document.getElementById('svc-health').value = service ? (service.health_url || '') : '';
+  document.getElementById('svc-control-type').value = (service && service.control_type && service.control_type !== 'none') ? service.control_type : 'none';
+  document.getElementById('svc-control-target').value = service ? (service.control_target || '') : '';
   document.getElementById('svc-autostart').checked = !!(service && service.autostart);
   updateModeFields();
+  updateControlFields();
   updateLoggingHelp();
 }
 function closeServiceModal() { document.getElementById('service-modal').classList.remove('open'); }
@@ -461,17 +484,24 @@ function updateModeFields() {
   document.getElementById('svc-field-cmd').style.display = managed ? '' : 'none';
   document.getElementById('svc-field-autostart').style.display = managed ? '' : 'none';
   document.getElementById('svc-field-health').style.display = external ? '' : 'none';
+  document.getElementById('svc-field-control').style.display = mode === 'push' ? '' : 'none';
   const help = document.getElementById('svc-mode-help');
   if (managed) {
     help.textContent = tr('managed: консоль запускает процесс из пути к исходникам, собирает stdout/stderr и умеет автозапуск.');
   } else if (external) {
     help.textContent = tr('external: консоль не запускает процесс, а периодически опрашивает Health URL; при недоступности создаёт инцидент.');
   } else {
-    help.textContent = tr('push: сервис сам шлёт heartbeat и логи в менеджер (manager_client.py, POST /api/heartbeat и /api/services/<name>/logs).');
+    help.textContent = tr('push: сервис сам шлёт heartbeat и логи в менеджер (manager_client.py, POST /api/heartbeat и /api/services/<name>/logs). Можно включить управление по имени службы/процесса.');
   }
+  updateControlFields();
+}
+function updateControlFields() {
+  const ctype = document.getElementById('svc-control-type').value;
+  document.getElementById('svc-control-target-wrap').style.display = ctype === 'none' ? 'none' : '';
 }
 document.getElementById('svc-logging').addEventListener('change', updateLoggingHelp);
 document.getElementById('svc-mode').addEventListener('change', updateModeFields);
+document.getElementById('svc-control-type').addEventListener('change', updateControlFields);
 document.getElementById('btn-add-service').addEventListener('click', function () { openServiceModal(null); });
 
 async function saveService() {
@@ -491,6 +521,8 @@ async function saveService() {
     body.health_url = document.getElementById('svc-health').value.trim();
   } else {
     body.health_url = '';
+    body.control_type = document.getElementById('svc-control-type').value;
+    body.control_target = body.control_type === 'none' ? '' : document.getElementById('svc-control-target').value.trim();
   }
   if (!body.name) { alert('Введите имя сервиса'); return; }
   const resp = await fetch(id ? '/api/services/' + id : '/api/services', {
@@ -541,23 +573,29 @@ function renderServices(services) {
       : '<span class="muted">—</span>';
     const mode = s.mode || 'managed';
     const managed = mode === 'managed';
+    const controlType = (mode === 'push' && s.control_type && s.control_type !== 'none') ? s.control_type : '';
+    const controllable = managed || !!controlType;
     const cmd = managed && s.start_command
       ? '<div class="muted small mono">cmd: ' + esc(s.start_command) + '</div>' : '';
     const auto = managed && s.autostart ? ' <span class="pill" title="Запускается вместе с веб-приложением">автозапуск</span>' : '';
-    const addr = managed
+    let addr = managed
       ? (s.source_path || '—')
       : (mode === 'external' ? (s.health_url || '—') : (s.last_heartbeat_at ? 'heartbeat: ' + s.last_heartbeat_at : '—'));
-    const procBtns = managed
+    let addrExtra = '';
+    if (controlType) {
+      addrExtra = '<div class="muted small">control: ' + esc(controlType + ' → ' + (s.control_target || '')) + '</div>';
+    }
+    const procBtns = (controllable
       ? '<button type="button" class="small success" data-svc-proc="start" data-svc-name="' + esc(s.name) + '" data-proc-name="' + esc(s.name) + '">▶ Запустить</button>' +
         '<button type="button" class="small secondary" data-svc-proc="restart" data-proc-name="' + esc(s.name) + '">↻</button>' +
-        '<button type="button" class="small secondary" data-svc-proc="stop" data-proc-name="' + esc(s.name) + '">■</button>' +
-        '<button type="button" class="small" data-svc-collect="' + s.id + '" data-svc-name="' + esc(s.name) + '">Собрать логи</button>'
-      : '';
+        '<button type="button" class="small secondary" data-svc-proc="stop" data-proc-name="' + esc(s.name) + '">■</button>'
+      : '') +
+      (managed ? '<button type="button" class="small" data-svc-collect="' + s.id + '" data-svc-name="' + esc(s.name) + '">Собрать логи</button>' : '');
     return '<tr data-service-id="' + s.id + '">' +
       '<td>' + s.id + '</td>' +
       '<td><strong>' + esc(s.name) + '</strong>' + auto + '<div class="muted small">' + esc(s.status || '') + '</div>' + cmd + '</td>' +
       '<td><span class="pill">' + esc(mode) + '</span></td>' +
-      '<td class="mono small" style="max-width:420px;word-break:break-all">' + esc(addr) + '</td>' +
+      '<td class="mono small" style="max-width:420px;word-break:break-all">' + esc(addr) + addrExtra + '</td>' +
       '<td>' + (managed ? '<span class="pill">' + esc(s.logging_type) + '</span>' : '<span class="muted">—</span>') + '</td>' +
       '<td>' + knowledge + '</td>' +
       '<td><div class="btn-group">' +

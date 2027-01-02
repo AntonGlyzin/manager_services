@@ -102,12 +102,19 @@ class ServiceRepository:
         *,
         restarted: bool = False,
         reason: str = "web console restart",
+        mark_control: bool = False,
     ) -> None:
-        """Синхронизировать статус сервиса в БД (и историю при рестарте)."""
+        """Синхронизировать статус сервиса в БД (и историю при рестарте).
+
+        ``mark_control`` фиксирует ``last_control_at`` для окна тишины
+        health-монитора после ручного управления push-сервисом.
+        """
         svc = await self.get_by_name(name)
         if svc is None:
             return
         svc.status = "online" if status_value == "online" else status_value
+        if mark_control:
+            svc.last_control_at = datetime.now(timezone.utc)
         if restarted and status_value == "online":
             now = datetime.now(timezone.utc)
             svc.last_restart_at = now

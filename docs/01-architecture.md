@@ -64,9 +64,12 @@ LLM-агента. Код наблюдаемых сервисов менять н
   диагностического снимка. Если HTTP-эндпоинта нет вовсе (фоновый воркер) —
   это не `external`, а `push`.
 - `push` — сервис живёт своим оркестратором (systemd, Docker, pm2, отдельная
-  машина); менеджер только принимает heartbeat, логи и диагностику. Требует
+  машина); менеджер принимает heartbeat, логи и диагностику. Требует
   подключить `manager_client` (или слать HTTP-запросы вручную). При недоступности
-  менеджера сервис продолжает работать, клиент уходит в backoff.
+  менеджера сервис продолжает работать, клиент уходит в backoff. Если сервис —
+  служба Windows, unit systemd или процесс pm2 на машине менеджера, можно
+  задать `control_type`/`control_target`, и консоль сможет выполнять
+  start/stop/restart по имени службы (`sc.exe` / `systemctl` / `pm2`).
 
 `pm2` — не значение `Service.mode`, а отдельный бэкенд/источник процесса
 (`source: "pm2"`): pm2-процессы, managed-процессы и виртуальные строки
@@ -205,6 +208,8 @@ HeartbeatService: last_heartbeat_at, heartbeat_payload, status=online
         │
         ▼
 ServiceHealthMonitor проверяет TTL
+        ├─ status=stopped (ручной стоп) → не offline и без инцидента
+        ├─ окно тишины SERVICE_CONTROL_GRACE после ручного start/restart
         ├─ heartbeat свежий → online
         └─ нет heartbeat дольше SERVICE_HEARTBEAT_TTL → offline →
            pending-инцидент + Telegram
@@ -212,9 +217,13 @@ ServiceHealthMonitor проверяет TTL
                      ▼
         следующий heartbeat → online + уведомление up
 
+Опциональное управление (control_type: windows_service | systemd | pm2):
+        действие ▶/■/↻ → sc.exe / systemctl / pm2 по control_target
+        → обновление services.status, last_control_at, аудит process.action
+
 Менеджер недоступен → клиент не роняет сервис: backoff (до 15 с),
 диагностика в исходный stderr с троттлингом;
-start/stop/restart через API/дашборд запрещены (400)
+без control_type start/stop/restart через API/дашборд запрещены (400)
 ```
 
 ## Хранилища и артефакты

@@ -19,6 +19,13 @@ class ServiceCreate(BaseModel):
     autostart: bool = Field(False, description="Запускать вместе с веб-приложением")
     mode: str = Field("managed", description="managed | external | push")
     health_url: str = Field("", description="URL health-check для внешнего сервиса")
+    control_type: str = Field(
+        "none",
+        description="Управление push-сервисом: none | windows_service | systemd | pm2",
+    )
+    control_target: str = Field(
+        "", description="Имя Windows-службы / systemd unit / процесса pm2"
+    )
 
 
 class ServiceUpdate(BaseModel):
@@ -31,6 +38,8 @@ class ServiceUpdate(BaseModel):
     autostart: Optional[bool] = None
     mode: Optional[str] = None
     health_url: Optional[str] = None
+    control_type: Optional[str] = None
+    control_target: Optional[str] = None
 
 
 class PluginRunRequest(BaseModel):

@@ -136,12 +136,28 @@ class ServiceHealthMonitor:
 
             # push-сервисы: проверяем свежесть последнего heartbeat
             ttl = max(1.0, store.get_float("SERVICE_HEARTBEAT_TTL", 60))
+            control_grace = max(
+                0.0, store.get_float("SERVICE_CONTROL_GRACE", 120)
+            )
             now_dt = datetime.now(timezone.utc)
             for svc in all_services:
                 if (svc.mode or "managed") != "push":
                     continue
                 checked += 1
                 name = svc.name
+                if (svc.status or "").strip().lower() == "stopped":
+                    # сервис остановлен вручную из консоли: это не offline
+                    self._failures[name] = 0
+                    self._down.discard(name)
+                    continue
+                if control_grace > 0 and svc.last_control_at is not None:
+                    acted = svc.last_control_at
+                    if acted.tzinfo is None:
+                        acted = acted.replace(tzinfo=timezone.utc)
+                    if (now_dt - acted).total_seconds() < control_grace:
+                        # окно тишины после ручного start/restart: даём сервису
+                        # подняться и прислать первый heartbeat
+                        continue
                 hb = svc.last_heartbeat_at
                 if hb is None:
                     continue  # ждём первый heartbeat

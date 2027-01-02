@@ -13,6 +13,11 @@ from db.models import Service
 from db.repositories import ServiceRepository
 from domain.errors import ConflictError, NotFoundError, ValidationError
 from logscan import LOG_PARSERS
+from runtime.service_control import (
+    CONTROL_TYPES,
+    normalize_control_type,
+    validate_control_target,
+)
 
 from .knowledge import knowledge_info
 
@@ -66,6 +71,36 @@ class ServiceCatalog:
         if mode == "push" and url:
             raise ValidationError("для push-сервиса health_url не нужен (он сам шлёт heartbeat)")
 
+    def _validate_control(
+        self, mode: str, control_type: str, control_target: str
+    ) -> tuple[str, str]:
+        """Проверить способ управления сервисом по имени службы/процесса."""
+        ctype = normalize_control_type(control_type)
+        if ctype not in CONTROL_TYPES:
+            raise ValidationError("тип управления: none | windows_service | systemd | pm2")
+        target = (control_target or "").strip()
+        if mode != "push":
+            if ctype != "none":
+                raise ValidationError(
+                    "управление по имени службы доступно только для push-сервиса"
+                )
+            if target:
+                raise ValidationError(
+                    "control_target доступен только для push-сервиса с control_type"
+                )
+            return "none", ""
+        if ctype == "none":
+            if target:
+                raise ValidationError("control_target указан без control_type")
+            return "none", ""
+        try:
+            clean_target = validate_control_target(target)
+        except ValueError as exc:
+            raise ValidationError(
+                f"для управления '{ctype}' укажите корректный control_target: {exc}"
+            ) from exc
+        return ctype, clean_target
+
     # --- чтение ---
     async def list(self) -> list[Service]:
         return await self.repo.list()
@@ -92,12 +127,17 @@ class ServiceCatalog:
         autostart: bool = False,
         mode: str = "managed",
         health_url: str = "",
+        control_type: str = "none",
+        control_target: str = "",
     ) -> Service:
         clean_name = name.strip()
         clean_mode = (mode or "managed").strip().lower()
         clean_health = (health_url or "").strip()
         self._validate_fields(clean_name, logging_type)
         self._validate_mode_health(clean_mode, clean_health)
+        clean_control_type, clean_control_target = self._validate_control(
+            clean_mode, control_type, control_target
+        )
         if await self.repo.name_taken(clean_name):
             raise ConflictError(f"сервис '{clean_name}' уже существует")
         if clean_mode == "managed":
@@ -120,6 +160,8 @@ class ServiceCatalog:
             autostart=clean_autostart,
             mode=clean_mode,
             health_url=clean_health,
+            control_type=clean_control_type,
+            control_target=clean_control_target,
         )
         svc = await self.repo.create(svc)
         if svc.mode == "managed":
@@ -137,6 +179,8 @@ class ServiceCatalog:
             start_command=svc.start_command,
             mode=svc.mode,
             health_url=svc.health_url,
+            control_type=svc.control_type,
+            control_target=svc.control_target,
         )
         return svc
 
@@ -151,6 +195,8 @@ class ServiceCatalog:
         autostart: Optional[bool] = None,
         mode: Optional[str] = None,
         health_url: Optional[str] = None,
+        control_type: Optional[str] = None,
+        control_target: Optional[str] = None,
     ) -> Service:
         svc = await self.get(service_id)
         self._validate_fields(name, logging_type)
@@ -159,6 +205,36 @@ class ServiceCatalog:
         new_mode = (
             mode.strip().lower() if mode is not None else old_mode
         )
+        old_control_type = normalize_control_type(svc.control_type or "none")
+        old_control_target = svc.control_target or ""
+        if new_mode == "push":
+            if control_type is None:
+                new_control_type = (
+                    old_control_type if old_mode == "push" else "none"
+                )
+            else:
+                new_control_type = normalize_control_type(control_type)
+            if new_control_type == "none":
+                new_control_target = ""
+            elif control_target is None:
+                new_control_target = (
+                    old_control_target if old_mode == "push" else ""
+                )
+            else:
+                new_control_target = control_target.strip()
+            new_control_type, new_control_target = self._validate_control(
+                new_mode, new_control_type, new_control_target
+            )
+        else:
+            if control_type is not None and normalize_control_type(control_type) != "none":
+                raise ValidationError(
+                    "управление по имени службы доступно только для push-сервиса"
+                )
+            if (control_target or "").strip():
+                raise ValidationError(
+                    "control_target доступен только для push-сервиса с control_type"
+                )
+            new_control_type, new_control_target = "none", ""
         if new_mode == "external":
             new_health = (
                 health_url.strip() if health_url is not None else (svc.health_url or "")
@@ -195,6 +271,8 @@ class ServiceCatalog:
                 svc.logging_type = logging_type
         svc.mode = new_mode
         svc.health_url = new_health
+        svc.control_type = new_control_type
+        svc.control_target = new_control_target
         svc = await self.repo.save(svc)
         if old_name != svc.name or old_mode != "managed":
             await asyncio.to_thread(self.process_manager.unregister_service, old_name)
@@ -215,6 +293,8 @@ class ServiceCatalog:
             autostart=bool(svc.autostart),
             mode=svc.mode,
             health_url=svc.health_url,
+            control_type=svc.control_type,
+            control_target=svc.control_target,
         )
         return svc
 

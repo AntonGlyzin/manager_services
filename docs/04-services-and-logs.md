@@ -16,13 +16,18 @@
 | `health_url` | text? | URL health-check для `external` (GET, 2xx/3xx = жив) |
 | `last_heartbeat_at` | datetime? | Время последнего heartbeat `push`-сервиса |
 | `heartbeat_payload` | text? | JSON со статистикой, присланной `push`-сервисом |
+| `control_type` | str(32) | Управление push-сервисом: `none`, `windows_service`, `systemd`, `pm2` |
+| `control_target` | text? | Имя Windows-службы / systemd unit / процесса pm2 |
+| `last_control_at` | datetime? | Время последнего ручного управления (окно тишины heartbeat-монитора) |
 
 Связанные таблицы: `incidents` (`incident.service_id`), `restart_history`.
 При удалении сервиса через API удаляются его инциденты, анализы ИИ и история
 перезапусков; каталог `knowledge/<service>/` сохраняется.
 
-Колонки `mode`, `health_url`, `last_heartbeat_at`, `heartbeat_payload`
-добавлены миграциями `0005_service_mode_health`, `0006_service_heartbeat`;
+Колонки `mode`, `health_url`, `last_heartbeat_at`, `heartbeat_payload`,
+`control_type`, `control_target`, `last_control_at`
+добавлены миграциями `0005_service_mode_health`, `0006_service_heartbeat`,
+`0007_service_control`;
 `source_path`, `logging_type`, `start_command`, `autostart` — миграциями
 `0002_service_source`, `0003_service_process`. При запуске `init_db()`
 проверяет `PRAGMA table_info(services)` и досоздаёт недостающие колонки в
@@ -94,8 +99,10 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 ### `push` — сервис сам шлёт heartbeat и логи
 
-Поля формы: только **имя сервиса** (URL, путь к исходникам и автозапуск не
-нужны; `health_url` для `push` запрещён — 400).
+Поля формы: **имя сервиса** и (опционально) блок **«Управление по имени»**:
+`control_type` (`none` / `windows_service` / `systemd` / `pm2`) и
+`control_target` (имя службы/unit/pm2-процесса). URL, путь к исходникам,
+команда запуска и автозапуск не нужны; `health_url` для `push` запрещён — 400.
 
 - Сервис отправляет `POST /api/heartbeat` (тело: `service_name` + статистика:
   `pid`, `threads`, `cpu`, `memory_mb`, `peak_memory_mb`, `uptime_seconds`,
@@ -117,13 +124,40 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
   `logs/<name>.snapshot.log`; `get_recent_logs` читает его вместе с out/err,
   сортирует и убирает дубли. Запрос живёт 120 секунд; если сервис недоступен,
   используются уже присланные логи.
-- Консоль не запускает процесс; в таблице процессов показывается виртуальная
+- Консоль сама процесс не запускает; в таблице процессов показывается виртуальная
   строка `push` со статистикой из последнего heartbeat (CPU, память, PID,
   потоки, время heartbeat).
 - Если heartbeat не приходил дольше `SERVICE_HEARTBEAT_TTL` (по умолчанию 60 с),
   `ServiceHealthMonitor` переводит сервис в `offline`, создаёт pending-инцидент
   и уведомляет Telegram.
-- Старт/стоп/рестарт для `push` через API запрещены (400).
+- **Управление по имени службы/процесса** (опционально): для push-сервиса можно
+  задать `control_type` и `control_target` на машине менеджера —
+  `windows_service` (`sc.exe stop/start/query <имя>`), `systemd`
+  (`systemctl start/stop/restart <unit>`) или `pm2`
+  (`pm2 start/stop/restart <имя>`). Тогда кнопки ▶/■/↻ и
+  `POST /api/processes/{name}/{action}` для push-сервиса разрешены; без
+  `control_type=none` (по умолчанию) действия по-прежнему запрещены (400).
+  - Команды выполняются локально на машине менеджера, без shell-склейки;
+    цель проверяется (не пустая, ≤ 200 символов, без управляющих символов и не
+    начинается с `-`). Для Windows-служб нужны права на управление службой
+    (SCM), для systemd — соответствующие права `systemctl`, для pm2 — `pm2` в PATH.
+  - `windows_service` проверяет состояние через `sc query` (числовой код
+    состояния, устойчиво к локализации вывода) и ждёт `STOPPED`/`RUNNING` до
+    15 с; коды «уже запущена» (1056) и «уже остановлена» (1062) считаются успехом.
+  - Для `pm2` цель должна уже существовать в `pm2 jlist` — менеджер не создаёт
+    новые pm2-процессы.
+  - После успешного действия обновляется `services.status` (`online`/`stopped`),
+    `last_control_at`; при `restart` — `last_restart_at` и запись в
+    `restart_history`; действие пишется в аудит (`process.action`, поле `method`).
+  - **Окно тишины:** пока статус `stopped`, а также `SERVICE_CONTROL_GRACE`
+    (по умолчанию 120 с) после ручного start/restart, health-монитор не
+    переводит push-сервис в `offline` и не создаёт инцидент по TTL heartbeat —
+    сервису даётся время подняться и прислать первый heartbeat. После окна
+    тишины при отсутствии heartbeat срабатывает обычная логика offline/инцидента.
+  - Удалённые хосты и adopt по PID в этом этапе не поддерживаются: управление
+    работает только для службы/процесса на машине менеджера, известного по имени.
+- Старт/стоп/рестарт для `push` без настроенного управления через API запрещены
+  (400).
 
 Клиент поставляется отдельным zero-dependency пакетом `manager-client`
 (`client/`, импорт `manager_client`). Wheel собирается в CI и публикуется в
@@ -196,7 +230,7 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 Общие настройки мониторинга режимов (`/settings` или `.env`):
 `SERVICE_HEALTH_INTERVAL`, `SERVICE_HEALTH_TIMEOUT`, `SERVICE_HEALTH_FAILURES`,
-`SERVICE_HEARTBEAT_TTL`, `PUSH_LOG_MIN_LEVEL`, `AUTO_INCIDENT_ENABLED`,
+`SERVICE_HEARTBEAT_TTL`, `SERVICE_CONTROL_GRACE`, `PUSH_LOG_MIN_LEVEL`, `AUTO_INCIDENT_ENABLED`,
 `AUTO_INCIDENT_COOLDOWN`, `TELEGRAM_ENABLED`/`TELEGRAM_CHAT_ID`/`TELEGRAM_BOT_TOKEN`.
 
 ## Запуск и остановка managed-процесса сервиса
@@ -227,8 +261,10 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 Управление:
 - кнопки ▶/■/↻ на дашборде (и в таблице «Процессы», и в строке сервиса —
-  только для `managed`);
-- `POST /api/processes/{name}/{start|stop|restart}` (для external/push → 400);
+  для `managed`, а для `push` — если задан `control_type`/`control_target`);
+- `POST /api/processes/{name}/{start|stop|restart}` (для external и push без
+  настроенного управления → 400; для controlled push — управление по имени
+  службы/процесса);
 - при рестарте через API в БД обновляется `services.status`, а при успешном
   рестарте — `last_restart_at` и запись в `restart_history`
   (`reason="web console restart"`).

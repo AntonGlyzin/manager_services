@@ -76,6 +76,9 @@ _TABLE_COLUMNS = {
         "health_url": "TEXT",
         "last_heartbeat_at": "DATETIME",
         "heartbeat_payload": "TEXT",
+        "control_type": "VARCHAR(32) NOT NULL DEFAULT 'none'",
+        "control_target": "TEXT",
+        "last_control_at": "DATETIME",
     },
     "incidents": {
         "claimed_by": "VARCHAR(64)",

@@ -56,6 +56,17 @@ class Service(Base):
         DateTime(timezone=True), nullable=True
     )
     heartbeat_payload: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # управление push-сервисом по имени службы/процесса:
+    # none | windows_service | systemd | pm2
+    control_type: Mapped[str] = mapped_column(
+        String(32), default="none", nullable=False
+    )
+    # имя Windows-службы / systemd unit / процесса pm2
+    control_target: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # время последнего ручного управления (окно тишины для heartbeat TTL)
+    last_control_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     incidents: Mapped[list["Incident"]] = relationship(back_populates="service")
 

@@ -16,6 +16,7 @@ from audit_log import log_audit
 from db.repositories import ServiceRepository
 from domain.errors import NotFoundError, ValidationError
 from runtime import read_log_tail
+from runtime.service_control import get_service_controller, normalize_control_type
 
 CORE_PROCESSES = ("ai_worker", "llama_server", "plugin_worker")
 
@@ -30,10 +31,12 @@ class ProcessService:
         *,
         audit=log_audit,
         logs_dir: Optional[Path] = None,
+        controller=None,
     ) -> None:
         self.session = session
         self.manager = process_manager
         self._audit = audit
+        self._controller = controller
         self._services = ServiceRepository(session)
         if logs_dir is None:
             from app_config import ROOT
@@ -100,6 +103,11 @@ class ProcessService:
         except (TypeError, ValueError):
             cpu = None
         threads = payload.get("threads")
+        control_type = normalize_control_type(svc.control_type or "none")
+        control_target = (svc.control_target or "").strip() if mode == "push" else ""
+        controllable = (
+            mode == "push" and control_type != "none" and bool(control_target)
+        )
         note_parts = []
         if mode == "push":
             hostname = payload.get("hostname")
@@ -111,6 +119,8 @@ class ProcessService:
                 note_parts.append(f"handles: {payload.get('handles')}")
             if svc.last_heartbeat_at:
                 note_parts.append(f"heartbeat: {svc.last_heartbeat_at}")
+            if controllable:
+                note_parts.append(f"control: {control_type} {control_target}")
         elif mode == "external" and svc.health_url:
             note_parts.append(svc.health_url)
         return {
@@ -128,6 +138,9 @@ class ProcessService:
             "error": "",
             "note": " · ".join(note_parts),
             "health_url": svc.health_url or "",
+            "control_type": control_type if mode == "push" else "none",
+            "control_target": control_target,
+            "controllable": controllable,
             "heartbeat_at": (
                 svc.last_heartbeat_at.isoformat() if svc.last_heartbeat_at else None
             ),
@@ -145,6 +158,8 @@ class ProcessService:
         if name not in CORE_PROCESSES:
             svc = await self._services.get_by_name(name)
             if svc is not None and (svc.mode or "managed") != "managed":
+                if self._is_controlled_push(svc):
+                    return await self._perform_control_action(svc, action)
                 raise ValidationError(
                     "внешний/push-сервис не управляется веб-консолью (health-check/heartbeat)"
                 )
@@ -168,6 +183,42 @@ class ProcessService:
                 name,
                 status_value,
                 restarted=(action == "restart" and status_value == "online"),
+            )
+        return result
+
+    @staticmethod
+    def _is_controlled_push(svc) -> bool:
+        """Настроено ли управление push-сервисом по имени службы/процесса."""
+        if (svc.mode or "").strip().lower() != "push":
+            return False
+        control_type = normalize_control_type(svc.control_type or "none")
+        return control_type != "none" and bool((svc.control_target or "").strip())
+
+    async def _perform_control_action(self, svc, action: str) -> dict:
+        """Действие start/stop/restart для push-сервиса через бэкенд управления."""
+        controller = self._controller or get_service_controller()
+        result = await asyncio.to_thread(
+            controller.action,
+            svc.name,
+            svc.control_type or "none",
+            svc.control_target or "",
+            action,
+        )
+        self._audit(
+            "process.action",
+            process=svc.name,
+            operation=action,
+            method=result.get("method"),
+            status=result.get("status"),
+            error=result.get("error") or None,
+        )
+        if result.get("ok"):
+            status_value = str(result.get("status") or "unknown")
+            await self._services.sync_process_status(
+                svc.name,
+                status_value,
+                restarted=(action == "restart" and status_value == "online"),
+                mark_control=True,
             )
         return result
 

@@ -502,6 +502,19 @@ _SPECS: Tuple[SettingSpec, ...] = (
         help="Если сервис не присылает POST /api/services/<name>/heartbeat дольше TTL — он считается offline.",
     ),
     SettingSpec(
+        key="SERVICE_CONTROL_GRACE",
+        type="float",
+        default="120",
+        group="monitoring",
+        label="Окно тишины после ручного управления push-сервисом, с",
+        help=(
+            "После start/restart через windows_service/systemd/pm2 health-монитор "
+            "не переводит push-сервис в offline и не создаёт инцидент по TTL "
+            "heartbeat в течение этого времени. Остановленный вручную сервис "
+            "(статус stopped) не считается offline."
+        ),
+    ),
+    SettingSpec(
         key="PUSH_LOG_MIN_LEVEL",
         type="select",
         default="ERROR",

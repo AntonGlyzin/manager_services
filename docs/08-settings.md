@@ -119,6 +119,7 @@ RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого и
 | `SERVICE_HEALTH_TIMEOUT` | `3` | Таймаут HTTP health-check, с |
 | `SERVICE_HEALTH_FAILURES` | `3` | Сколько неудач подряд до перевода external в `offline` |
 | `SERVICE_HEARTBEAT_TTL` | `60` | Сколько секунд без heartbeat до offline для push |
+| `SERVICE_CONTROL_GRACE` | `120` | Окно тишины после ручного start/restart push-сервиса (не считать offline по TTL heartbeat), с |
 | `AUTO_INCIDENT_ENABLED` | `1` | Создавать pending-инцидент автоматически (падение/offline/heartbeat/лог) |
 | `AUTO_INCIDENT_COOLDOWN` | `300` | Антидубль авто-инцидентов по одному сервису, с |
 | `LOG_INCIDENT_ENABLED` | `1` | Авто-инцидент по ERROR/CRITICAL в `logs/<service>.err.log` |

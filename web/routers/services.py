@@ -48,6 +48,8 @@ async def api_create_service(
         autostart=payload.autostart,
         mode=payload.mode,
         health_url=payload.health_url,
+        control_type=payload.control_type,
+        control_target=payload.control_target,
     )
     return service_to_dict(svc, catalog.knowledge_info(svc.name))
 
@@ -68,6 +70,8 @@ async def api_update_service(
         autostart=payload.autostart,
         mode=payload.mode,
         health_url=payload.health_url,
+        control_type=payload.control_type,
+        control_target=payload.control_target,
     )
     return service_to_dict(svc, catalog.knowledge_info(svc.name))
 

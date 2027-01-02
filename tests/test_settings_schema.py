@@ -76,6 +76,7 @@ def test_schema_covers_all_settings_and_derived_sets():
         "SERVICE_HEALTH_TIMEOUT",
         "SERVICE_HEALTH_FAILURES",
         "SERVICE_HEARTBEAT_TTL",
+        "SERVICE_CONTROL_GRACE",
         "PUSH_LOG_MIN_LEVEL",
         "LOG_INCIDENT_ENABLED",
         "LOG_INCIDENT_WINDOW_SECONDS",
@@ -120,7 +121,7 @@ def test_schema_covers_all_settings_and_derived_sets():
         "LLM_RETRY_BACKOFF",
         "INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS", "AUTO_INCIDENT_COOLDOWN",
         "SERVICE_HEALTH_INTERVAL", "SERVICE_HEALTH_TIMEOUT", "SERVICE_HEARTBEAT_TTL",
-        "LOG_INCIDENT_WINDOW_SECONDS",
+        "SERVICE_CONTROL_GRACE", "LOG_INCIDENT_WINDOW_SECONDS",
     }
     assert BOOL_KEYS == {
         "ALLOW_RESTART", "AUTOSTART_WORKER", "AUTOSTART_LLM",

@@ -52,12 +52,20 @@ FastAPI. Код наблюдаемых сервисов не изменяетс�
 |---|---|---|---|---|
 | `managed` | `ProcessSupervisor` запускает процесс из `source_path` / `start_command`; pm2-процессы тоже видны в общей таблице | `source_path`, `logging_type`, `start_command`, `autostart` | CPU/память/pm2-статистика или статус managed; stdout/stderr → `logs/<name>.out.log`/`.err.log` (JSONL через `sitecustomize`) | `errored`/`offline` → auto-инцидент + Telegram |
 | `external` | Консоль не запускает процесс; `ServiceHealthMonitor` опрашивает `health_url` (GET, 2xx/3xx = жив) | только `health_url` | статус из health-check; URL в таблице процессов | после `SERVICE_HEALTH_FAILURES` неудач → `offline`, инцидент, Telegram |
-| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` через `manager_client.py` | только имя | heartbeat-payload (`pid`, `memory_mb`, `cpu`, `threads`, произвольные поля) парсится и показывается в таблице процессов; логи (stderr и существующие logging StreamHandler'ы) принимаются в `logs/` | нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram |
+| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` через `manager_client.py` | имя; опционально `control_type`+`control_target` | heartbeat-payload (`pid`, `memory_mb`, `cpu`, `threads`, произвольные поля) парсится и показывается в таблице процессов; логи (stderr и существующие logging StreamHandler'ы) принимаются в `logs/`; при `control_type` доступны start/stop/restart по имени службы/процесса | нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram (исключения: `status=stopped` и окно тишины `SERVICE_CONTROL_GRACE` после ручного start/restart) |
 
-`ServiceCatalog` валидирует режим и URL, для не-managed не регистрирует процесс
-в `ProcessSupervisor` и не хранит путь к исходникам/команду/автозапуск.
-`ProcessService` не разрешает start/stop/restart для external/push, но добавляет
-их виртуальные строки в `GET /api/processes` со статистикой.
+`ServiceCatalog` валидирует режим, URL, `control_type`/`control_target`, для
+не-managed не регистрирует процесс в `ProcessSupervisor` и не хранит путь к
+исходникам/команду/автозапуск. `ProcessService` не разрешает start/stop/restart
+для external/push без управления, но добавляет их виртуальные строки в
+`GET /api/processes` со статистикой. Для push с `control_type` ∈
+`windows_service|systemd|pm2` действие выполняет `runtime/service_control.py`
+(`ServiceController`: `sc.exe start/stop/query` с ожиданием состояния,
+`systemctl`, `Pm2Backend.action`; команды без shell, цель проверяется;
+`ServiceController` работает только локально на машине менеджера). После
+успеха обновляются `services.status`/`last_control_at`, при рестарте —
+`restart_history`; аудит `process.action` с `method`. PID-adopt и удалённое
+управление — следующие этапы.
 
 Выбор режима: `managed` — менеджер владеет процессом (на Windows дочерние
 процессы в Job Object с `KILL_ON_JOB_CLOSE`, автоперезапуска нет; подходит для
@@ -75,7 +83,7 @@ dev/демо); `external` — только health-check без кода в се�
 | Настройки | `settings/` (`schema.py`, `store.py`, `env.py`), фасад `app_config.py` | `.env` как источник истины, типы/валидация/группы UI, секреты не отдаются в API, атомарная запись |
 | Веб | `web/factory.py`, `web/container.py`, `web/routers/` | DI-контейнер, lifespan, middleware, страницы и REST API; тонкий `web/app.py` |
 | Прикладной слой | `application/` | `ServiceCatalog`, `IncidentService/Queue/Processor`, `ProcessService`, `SettingsService`, `PluginRunner`, `JobManager`, `StatusReconciler`, `ServiceHealthMonitor`, `LogIncidentWatcher`, `HeartbeatService`, `LogIngestService`, `TelegramNotifier` |
-| Процессы | `runtime/` | `ProcessSupervisor`, `ManagedProcess`, `ProcessState`, бэкенды managed/pm2, Windows Job Object, `read_log_tail`, `priority.py` |
+| Процессы | `runtime/` | `ProcessSupervisor`, `ManagedProcess`, `ProcessState`, бэкенды managed/pm2, `ServiceController` (windows_service/systemd/pm2 для push), Windows Job Object, `read_log_tail`, `priority.py` |
 | AI Worker | `ai/worker.py`, `ai/agent.py`, `ai/tools/`, `ai/llm/` | CLI `--once/--loop`, агентный цикл `max_steps`, инструменты через репозитории, AsyncOpenAI-клиент с ретраями/breaker/journal, провайдеры external/deepseek/local |
 | RAG | `rag/` | чанкинг markdown, e5-эмбеддинги, FAISS/вектор, BM25, RRF, cross-encoder, оценка, кэш по mtime, файловый лок индекса, заметки инцидентов |
 | Данные | `db/`, `alembic/` | SQLAlchemy 2.0 async + aiosqlite, WAL, репозитории, миграции 0001–0006; очередь инцидентов — таблица `incidents` (не Redis) |

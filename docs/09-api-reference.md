@@ -57,20 +57,35 @@ OpenAPI: `/openapi.json`.
 ```
 Для `external`: `{"name": "sAuth", "mode": "external", "health_url": "http://127.0.0.1:8101/health"}`.
 Для `push`: `{"name": "sAuth", "mode": "push"}` (health_url запрещён — 400).
+Для `push` с управлением по имени службы/процесса:
+```json
+{
+  "name": "sAuth",
+  "mode": "push",
+  "control_type": "windows_service",
+  "control_target": "sAuthService"
+}
+```
+`control_type` ∈ `none|windows_service|systemd|pm2`; при типе не `none`
+обязателен `control_target` (имя Windows-службы / systemd unit / процесса pm2,
+до 200 символов, не начинается с `-`). Управление допустимо только для `push`:
+для других режимов `control_type != none` или `control_target` → 400.
 
 Проверки: имя не пустое и не зарезервировано (`ai_worker`, `llama_server`),
 имя уникально (409), `logging_type` ∈ `LOG_PARSERS` (иначе 400), `mode` ∈
 `managed|external|push`, для `external` обязателен `health_url`. Для
 non-managed поля `source_path`, `start_command`, `autostart` не хранятся
 (очищаются); в `ProcessSupervisor` регистрируются только `managed`. Ответ —
-объект сервиса.
+объект сервиса (включая `control_type`, `control_target`, `last_control_at`).
 
 ### `PATCH /api/services/{id}`
 Частичное обновление полей `name`, `source_path`, `logging_type`,
-`start_command`, `autostart`, `mode`, `health_url`. Переименование/смена
-режима останавливает старый managed-процесс и регистрирует новый (если режим
-`managed`); при изменении команды/пути процесс пересоздаётся. 404 — нет
-сервиса; 409 — имя занято; 400 — невалидные поля.
+`start_command`, `autostart`, `mode`, `health_url`, `control_type`,
+`control_target`. Переименование/смена режима останавливает старый
+managed-процесс и регистрирует новый (если режим `managed`); при изменении
+команды/пути процесс пересоздаётся. При смене режима с `push` на другой
+`control_type`/`control_target` сбрасываются; явный `control_type="none"`
+очищает цель. 404 — нет сервиса; 409 — имя занято; 400 — невалидные поля.
 
 ### `DELETE /api/services/{id}`
 Останавливает и убирает процесс, удаляет сервис и связанные инциденты, анализы,
@@ -222,16 +237,22 @@ pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-п
 (`source/mode: "external"`, статус health-check, `health_url`) и `mode=push`
 (`source/mode: "push"`, статистика из `heartbeat`: `cpu`, `memory` в байтах,
 `pid`, `uptime_seconds`, `note` с числом потоков и временем heartbeat,
-`heartbeat_at`, `heartbeat`). Для push/external `restarts`/CPU/память могут
-быть `null`, если сервис их не прислал.
+`heartbeat_at`, `heartbeat`; для настроенного управления — `control_type`,
+`control_target`, `controllable: true`). Для push/external `restarts`/CPU/память
+могут быть `null`, если сервис их не прислал.
 
 ### `POST /api/processes/{name}/{action}`
-`action` ∈ `start`, `stop`, `restart`. `name` — `ai_worker`, `llama_server`
-или имя зарегистрированного managed-сервиса (иначе 404). Для сервисов
-`external`/`push` действие запрещено (400). Возвращает статус процесса:
-`status`, `pid`, `ok`, `error` и т.п. Для сервисов дополнительно обновляет
-`services.status`, а при успешном `restart` — `last_restart_at` и запись в
-`restart_history` (`reason="web console restart"`).
+`action` ∈ `start`, `stop`, `restart`. `name` — `ai_worker`, `llama_server`,
+имя зарегистрированного managed-сервиса или push-сервиса с настроенным
+`control_type`/`control_target` (иначе 404). Для `external` и `push` без
+управления действие запрещено (400). Для controlled push выполняется
+`sc.exe start/stop/query` (Windows-служба), `systemctl start/stop/restart`
+(systemd) или `pm2 start/stop/restart` (цель должна существовать в pm2); ответ
+содержит `ok`, `status` (`online`/`stopped`/`errored`), `method`,
+`control_type`, `control_target`, `error`, `detail`. При успехе обновляются
+`services.status` и `last_control_at`; для `restart` — `last_restart_at` и
+запись в `restart_history` (`reason="web console restart"`). Managed-процессы
+возвращают статус процесса (`status`, `pid`, `ok`, `error` и т.п.).
 
 ### `GET /api/logs/{name}?lines=120&stream=out`
 Текст хвоста лога (`text/plain`): `lines` 1..500, `stream` ∈ `out`|`err`.
