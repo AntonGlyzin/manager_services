@@ -22,7 +22,7 @@ OpenAPI: `/openapi.json`.
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| GET | `/health` | `{"status": "ok"}` |
+| GET | `/health` | `{"status": "ok"}` + заголовок `X-Manager-Service: manager_services` (используется desktop-режимом для распознавания менеджера) |
 | GET | `/ready` | `{"status": "ready", "db": true, "llm": true, "llm_provider": "external"}`; 503 если БД недоступна |
 | GET | `/stats` | HTTP-метрики (`requests_total`, `errors_total`, `avg_latency_seconds`, `uptime_seconds`) + `business` |
 | GET | `/metrics` | Prometheus-экспозиция (`manager_http_*`, `manager_services_total`, `manager_restarts_total`, `manager_tokens_used_total`, `manager_incidents_total{status}`, `manager_ai_analyses_total{ai_status}`, `manager_llm_up`) |

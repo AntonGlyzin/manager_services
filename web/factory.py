@@ -84,7 +84,7 @@ def create_app(container: Optional[AppContainer] = None) -> FastAPI:
             except Exception as exc:  # noqa: BLE001
                 print(f"[web] остановка процессов: {exc}")
 
-    app = FastAPI(title="иМС", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="iMS", version="0.5.0", lifespan=lifespan)
     app.state.container = app_container
     install_exception_handlers(app)
     install_middlewares(app, app_container.metrics)

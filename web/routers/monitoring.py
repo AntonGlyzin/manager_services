@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,8 +25,13 @@ def llm_available(timeout: float = 1.0, *, force: bool = False) -> bool:
 
 
 @router.get("/health")
-async def health():
-    """Liveness: приложение живо (отвечает 200 даже без LLM)."""
+async def health(response: Response):
+    """Liveness: приложение живо (отвечает 200 даже без LLM).
+
+    Заголовок ``X-Manager-Service`` помогает desktop-режиму отличить наш
+    менеджер от чужого сервиса на том же порту.
+    """
+    response.headers["X-Manager-Service"] = "manager_services"
     return {"status": "ok"}
 
 

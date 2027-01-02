@@ -14,8 +14,9 @@ gfx803) ROCm не поддерживается, а PyTorch не даёт GPU-у�
 ## Модель
 
 `qwen2.5-3b-instruct-q4_k_m.gguf` (~1.9 ГБ), квант Q4_K_M — влезает в 4 ГБ VRAM.
-Файл и бинарь `llama-server.exe` лежат локально
-`C:\Users\Antonio\Desktop\ai-engineering\` (`models/`, `tools/llama.cpp/`).
+Пути по умолчанию относительные от корня приложения: бинарь
+`tools/llama.cpp/llama-server.exe` (ставится `scripts/install_tools.py`) и
+модель `models/qwen2.5-3b-instruct-q4_k_m.gguf`.
 
 ## API
 

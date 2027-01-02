@@ -25,6 +25,12 @@ jinja2                  # HTML-шаблоны дашборда
 sqladmin                # админка поверх SQLAlchemy-моделей
 alembic                 # миграции схемы БД
 
+# --- Оконный (desktop) режим ---
+# pywebview использует системный webview (WebView2/WKWebView/WebKitGTK).
+# На Linux дополнительно нужны системные пакеты WebKitGTK (см. docs/11-desktop.md);
+# на сервере/Docker пакет не импортируется, пока не запущен --desktop.
+pywebview
+
 # --- Наблюдаемость: Sentry + Prometheus ---
 sentry-sdk              # Sentry: ошибки, стек, release (включается через SENTRY_DSN; FastAPI-интеграция встроена)
 # Prometheus — внешний бинарь: конфиг observability/prometheus.yml, метрики на /metrics

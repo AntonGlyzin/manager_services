@@ -200,6 +200,58 @@ def test_supervisor_register_start_status_and_cleanup():
         script.unlink(missing_ok=True)
 
 
+def test_supervisor_frozen_commands_use_exe_hidden_flags(monkeypatch):
+    """В frozen-exe воркеры запускаются тем же exe со скрытыми флагами."""
+    import runtime.supervisor as supervisor_mod
+
+    monkeypatch.setattr(supervisor_mod, "is_frozen", lambda: True)
+    sup = ProcessSupervisor(pm2_backend=FakePm2Backend())
+    ai = sup.get("ai_worker")
+    plugin = sup.get("plugin_worker")
+    assert ai is not None and plugin is not None
+    assert ai.command == [sys.executable, "--ai-worker", "--loop"]
+    assert plugin.command == [sys.executable, "--plugin-worker"]
+    assert ai.env.get("PYINSTALLER_SUPPRESS_SPLASH_SCREEN") == "1"
+    assert plugin.env.get("PYINSTALLER_SUPPRESS_SPLASH_SCREEN") == "1"
+    svc = sup.register_service("svc_splash", str(Path(__file__).resolve()))
+    assert svc.env.get("PYINSTALLER_SUPPRESS_SPLASH_SCREEN") == "1"
+
+
+def test_frozen_service_process_uses_python_script_flag(tmp_path, monkeypatch):
+    import runtime.process as process_mod
+
+    app_dir = tmp_path / "svc"
+    app_dir.mkdir()
+    entry = app_dir / "main.py"
+    entry.write_text("print('ok')\n", encoding="utf-8")
+    single = tmp_path / "single.py"
+    single.write_text("print('single')\n", encoding="utf-8")
+    monkeypatch.setattr(process_mod, "is_frozen", lambda: True)
+    proc_dir = process_mod.build_service_process("svc_frozen_dir", str(app_dir))
+    assert proc_dir.command == [sys.executable, "--python-script", "main.py"]
+    proc_file = process_mod.build_service_process("svc_frozen_file", str(single))
+    assert proc_file.command == [sys.executable, "--python-script", str(single)]
+
+
+def test_builtin_plugin_discovery_falls_back_when_pkgutil_empty(monkeypatch):
+    """В onefile pkgutil не видит PYZ-модули — срабатывает статический список."""
+    import plugins as plugins_pkg
+
+    monkeypatch.setattr(plugins_pkg.pkgutil, "iter_modules", lambda *a, **k: [])
+    try:
+        plugins_pkg.discover_plugins(force=True)
+        available = {p["name"] for p in plugins_pkg.list_plugins()}
+    finally:
+        plugins_pkg.discover_plugins(force=True)
+    assert {
+        "collect_logs",
+        "rag_index",
+        "rag_search",
+        "rag_eval",
+        "llm_check",
+    } <= available
+
+
 def test_supervisor_merges_pm2_and_prefers_pm2_for_worker(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "external")
     pm2 = FakePm2Backend(

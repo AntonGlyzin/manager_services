@@ -52,6 +52,36 @@ def make_icon(size: int = 256) -> Image.Image:
     return img
 
 
+def make_splash(width: int = 560, height: int = 320) -> Image.Image:
+    """Заставка bootloader-а (показывается во время распаковки onefile)."""
+    img = Image.new("RGBA", (width, height), BG)
+    draw = ImageDraw.Draw(img)
+    # тонкая акцентная полоса сверху
+    draw.rectangle([0, 0, width, 4], fill=FG)
+    draw.text(
+        (width / 2, height * 0.38),
+        TEXT,
+        font=_font(96),
+        fill=FG,
+        anchor="mm",
+    )
+    draw.text(
+        (width / 2, height * 0.64),
+        "Менеджер сервисов",
+        font=_font(23),
+        fill=(226, 232, 240, 255),
+        anchor="mm",
+    )
+    draw.text(
+        (width / 2, height * 0.78),
+        "Загрузка…",
+        font=_font(15),
+        fill=(148, 163, 184, 255),
+        anchor="mm",
+    )
+    return img
+
+
 def make_svg() -> str:
     """Векторный favicon с теми же буквами (латиница — без tofu-глифов)."""
     return (
@@ -81,6 +111,7 @@ def main() -> int:
         format="ICO",
         sizes=[(16, 16), (32, 32), (48, 48), (64, 64)],
     )
+    make_splash().save(ROOT / "assets" / "splash.png")
     (ROOT / "web" / "static" / "favicon.svg").write_text(
         make_svg(), encoding="utf-8"
     )

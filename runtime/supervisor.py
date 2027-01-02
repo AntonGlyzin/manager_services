@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from app_config import get_settings_store
-from app_paths import resolve_app_path
+from app_paths import is_frozen, resolve_app_path
 
 from .backends.managed import ManagedProcessBackend
 from .backends.pm2 import Pm2Backend
@@ -24,6 +24,18 @@ from .process import LOGS_DIR, ROOT, ManagedProcess, build_service_process
 
 # Имена процессов, которыми управляет сама веб-консоль (не сервисы из БД).
 CORE_PROCESSES = ("ai_worker", "llama_server", "plugin_worker")
+
+
+def _core_command(flag: str, module: str, args: List[str]) -> List[str]:
+    """Команда запуска служебного Python-модуля (в frozen-exe — через сам exe).
+
+    В собранном onefile ``sys.executable`` — это manager_services.exe, который
+    не понимает ``-m module``; поэтому используем скрытые флаги run.py
+    (``--ai-worker``, ``--plugin-worker``).
+    """
+    if is_frozen():
+        return [sys.executable, flag, *args]
+    return [sys.executable, "-m", module, *args]
 
 
 class ProcessSupervisor:
@@ -49,12 +61,15 @@ class ProcessSupervisor:
     # --- регистрация ---
     def _register_defaults(self) -> None:
         logs = LOGS_DIR
+        # Дочерние экземпляры frozen-exe не должны показывать boot-splash.
+        child_env = {"PYINSTALLER_SUPPRESS_SPLASH_SCREEN": "1"}
         self._managed.add(
             ManagedProcess(
                 name="ai_worker",
                 title="AI Worker (очередь инцидентов)",
-                command=[sys.executable, "-m", "ai.worker", "--loop"],
+                command=_core_command("--ai-worker", "ai.worker", ["--loop"]),
                 cwd=ROOT,
+                env=dict(child_env),
                 out_log=logs / "ai_worker.out.log",
                 err_log=logs / "ai_worker.err.log",
             )
@@ -63,8 +78,11 @@ class ProcessSupervisor:
             ManagedProcess(
                 name="plugin_worker",
                 title="Plugin Worker (тяжёлые плагины)",
-                command=[sys.executable, "-m", "application.plugin_worker"],
+                command=_core_command(
+                    "--plugin-worker", "application.plugin_worker", []
+                ),
                 cwd=ROOT,
+                env=dict(child_env),
                 out_log=logs / "plugin_worker.out.log",
                 err_log=logs / "plugin_worker.err.log",
             )

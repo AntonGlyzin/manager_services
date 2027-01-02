@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 import ctypes
 import json
@@ -331,6 +331,7 @@ class ManagerClient:
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
         recent_log_lines: int = 200,
         log_connection_events: bool = True,
+        log_connection_errors: bool = True,
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
@@ -341,6 +342,9 @@ class ManagerClient:
         # Логировать только переходы состояния связи (первое подключение,
         # восстановление), а не каждый успешный heartbeat.
         self.log_connection_events = bool(log_connection_events)
+        # Можно полностью отключить диагностику недоступности менеджера
+        # (полезно, когда менеджер запускают окном и закрывают на ночь).
+        self.log_connection_errors = bool(log_connection_errors)
         # По умолчанию пересылаем только ошибки (ERROR/CRITICAL): по ним
         # создаются инциденты, а INFO/WARNING не засоряют сеть и файлы логов.
         self.min_log_level = _normalize_log_level(min_log_level, "ERROR")
@@ -386,6 +390,8 @@ class ManagerClient:
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
         recent_log_lines: Optional[int] = None,
         log_connection_events: Optional[bool] = None,
+        log_connection_errors: Optional[bool] = None,
+        error_log_interval: Optional[float] = None,
     ) -> "ManagerClient":
         name = (
             service_name
@@ -407,8 +413,19 @@ class ManagerClient:
                 recent_log_lines = 200
         if log_connection_events is None:
             log_connection_events = os.environ.get(
-                "MANAGER_LOG_CONNECT", "1"
+                "MANAGER_LOG_CONNECT", "0"
             ).strip().lower() not in ("0", "false", "no", "off")
+        if log_connection_errors is None:
+            log_connection_errors = os.environ.get(
+                "MANAGER_LOG_CONNECT_ERRORS", "0"
+            ).strip().lower() not in ("0", "false", "no", "off")
+        if error_log_interval is None:
+            try:
+                error_log_interval = float(
+                    os.environ.get("MANAGER_LOG_ERROR_INTERVAL", "60")
+                )
+            except (TypeError, ValueError):
+                error_log_interval = 60.0
         return cls(
             name,
             url,
@@ -419,6 +436,8 @@ class ManagerClient:
             extra_provider=extra_provider,
             recent_log_lines=recent_log_lines,
             log_connection_events=log_connection_events,
+            log_connection_errors=log_connection_errors,
+            error_log_interval=error_log_interval,
         )
 
     # --- транспорт ---
@@ -481,6 +500,8 @@ class ManagerClient:
                 return
             state["detail"] = detail
             state["at"] = now
+        if not self.log_connection_errors:
+            return
         try:
             print(f"[manager_client] {path}: {detail}", file=self._diag_stream())
         except Exception:  # noqa: BLE001 — диагностика не должна ломать сервис
@@ -870,6 +891,8 @@ def install(
     extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     recent_log_lines: Optional[int] = None,
     log_connection_events: Optional[bool] = None,
+    log_connection_errors: Optional[bool] = None,
+    error_log_interval: Optional[float] = None,
     forward_stderr: bool = True,
     tee: bool = True,
 ) -> ManagerClient:
@@ -889,6 +912,8 @@ def install(
             extra_provider=extra_provider,
             recent_log_lines=recent_log_lines,
             log_connection_events=log_connection_events,
+            log_connection_errors=log_connection_errors,
+            error_log_interval=error_log_interval,
         )
         key = f"{os.getpid()}|{client.manager_url}|{client.service_name}"
         existing = _installed_clients.get(key)

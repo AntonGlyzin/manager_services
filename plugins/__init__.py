@@ -23,6 +23,15 @@ from .base import Plugin, PluginContext, PluginParam
 _REGISTRY: Dict[str, Type[Plugin]] = {}
 _loaded = False
 _EXTERNAL_COUNTER = 0
+# Встроенные модули плагинов: запасной список для frozen-exe, где
+# pkgutil.iter_modules не видит модули внутри PYZ-архива.
+_BUILTIN_MODULES = (
+    "collect_logs",
+    "rag_index",
+    "rag_search",
+    "rag_eval",
+    "llm_check",
+)
 
 
 def _external_plugin_dirs() -> List[Path]:
@@ -59,11 +68,19 @@ def _register_module(module) -> None:
 
 def _load_builtin() -> None:
     package_path = [str(Path(__file__).resolve().parent)]
-    for module_info in pkgutil.iter_modules(package_path):
-        mod_name = module_info.name
-        if mod_name.startswith("_") or mod_name in ("base", "registry"):
+    names = [
+        info.name
+        for info in pkgutil.iter_modules(package_path)
+        if not info.name.startswith("_") and info.name not in ("base", "registry")
+    ]
+    if not names:
+        names = list(_BUILTIN_MODULES)
+    for mod_name in names:
+        try:
+            module = importlib.import_module(f"{__name__}.{mod_name}")
+        except Exception as exc:  # noqa: BLE001 — один плагин не должен ронять старт
+            print(f"[plugins] не удалось загрузить встроенный плагин {mod_name}: {exc}")
             continue
-        module = importlib.import_module(f"{__name__}.{mod_name}")
         _register_module(module)
 
 

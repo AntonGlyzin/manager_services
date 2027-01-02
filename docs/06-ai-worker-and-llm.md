@@ -222,7 +222,10 @@ cooldown); агент вызывает `await llm.chat(...)`, поэтому hea
 
 - OpenAI-совместимый сервер на `http://127.0.0.1:8080/v1` (Qwen2.5-3B
   Q4_K_M по умолчанию, настройки `LLAMA_SERVER_BIN`, `LLAMA_MODEL_PATH`,
-  `LLAMA_PORT`, `LLAMA_GPU_LAYERS`, `LLAMA_CONTEXT`);
+  `LLAMA_PORT`, `LLAMA_GPU_LAYERS`, `LLAMA_CONTEXT`); пути по умолчанию
+  относительные и считаются от корня приложения:
+  `tools/llama.cpp/llama-server.exe` и
+  `models/qwen2.5-3b-instruct-q4_k_m.gguf`;
 - запускается как managed-процесс `llama_server` (если `LLM_PROVIDER=local`
   и `AUTOSTART_LLM=1`), логи — `logs/llama-server.out.log/.err.log`;
 - в интерфейсе переключается кнопкой в шапке дашборда или на `/settings`;

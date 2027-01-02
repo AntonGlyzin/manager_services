@@ -24,6 +24,13 @@
 - **Веб-консоль**: дашборд в стиле монитора процессов, логи, CRUD сервисов,
   плагины, фоновые задачи с прогрессом, настройки, каталог инструментов,
   отчёты, SQLAdmin, `/health`, `/ready`, `/metrics`, `/stats`.
+- **Оконный (desktop) режим**: `run.py --desktop` (и собранный exe без
+  аргументов) открывает консоль в нативном окне на `pywebview` (WebView2 /
+  WKWebView / WebKitGTK): меню, горячие клавиши, внешние ссылки в браузере,
+  сохранение геометрии, один экземпляр. Если менеджер уже запущен службой ОС,
+  окно подключается к нему и не останавливает его при закрытии; собственный
+  сервер окна при закрытии останавливается. Push-сервисы продолжают работать
+  (их `manager_client` умеет не спамить ошибками связи).
 - **Наблюдаемость и эксплуатация**: Sentry (по `SENTRY_DSN`), Prometheus,
   Telegram-уведомления, авто-инциденты (падение процесса, неудачный
   health-check, отсутствие heartbeat, ошибки в логах), аудит действий,
@@ -46,6 +53,7 @@
 - [Настройки и `.env`](docs/08-settings.md)
 - [Справочник REST API](docs/09-api-reference.md)
 - [Эксплуатация и диагностика](docs/10-operations-and-troubleshooting.md)
+- [Оконный (desktop) режим](docs/11-desktop.md)
 
 Сайт документации: MkDocs (`mkdocs.yml`, тема Material). Сборка и публикация
 на GitHub Pages — `scripts\push_docs.bat` (или `scripts\push_docs.py`):
@@ -75,6 +83,8 @@ python scripts\setup_env.py --dev
 
 # запуск: http://127.0.0.1:8000/
 .venv\Scripts\python.exe run.py
+# или в нативном окне (pywebview)
+.venv\Scripts\python.exe run.py --desktop
 ```
 
 При старте создаётся/обновляется SQLite-БД (`data/app.db`), поднимаются
@@ -98,6 +108,9 @@ scripts\build_exe.bat
 `manager_services.spec` и упакует `dist/manager_services-windows.zip` (exe +
 `knowledge/` + `docs/` + wheel `manager_client` + каталоги `plugins/`,
 `ai_tools/`). Рядом с exe создаются рабочие каталоги `data/`, `logs/`, `.env`.
+Запуск `manager_services.exe` без аргументов открывает веб-консоль в нативном
+окне (`--desktop`), а CLI/установка службы работают с явными аргументами
+(`service ...`, `--host/--port`).
 В CI wheel клиента дополнительно прикладывается к GitHub Release рядом с zip.
 
 Push-клиент для внешних сервисов — отдельный пакет `manager-client` (`client/`):
@@ -165,6 +178,7 @@ application/            # прикладной слой: сервисы, инц�
 domain/                 # доменные ошибки
 db/                     # SQLAlchemy 2.0 async + SQLite WAL, модели и репозитории
 web/                    # FastAPI: factory, container, routers, Jinja2, SQLAdmin, static
+desktop/                # оконный режим: pywebview, встроенный uvicorn, single-instance, состояние окна
 ai/                     # AI Worker, агентный цикл, инструменты, LLM-слой (llm/)
 rag/                    # RAG: chunking, embeddings, BM25, FAISS/vector, RRF, reranker, evaluate
 logscan/                # AST-сбор шаблонов логов: python_logging, sitecustomize, custom

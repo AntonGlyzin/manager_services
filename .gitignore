@@ -14,12 +14,19 @@ data/app.db*
 data/ai_requests.jsonl
 data/service/
 
+# desktop-режим (pywebview): состояние окна, single-instance lock, профиль webview
+data/desktop.json
+data/desktop.lock
+data/desktop.instance.json
+data/webview/
+
 # локальные конфиги ассистента
 .codeassistant/
 
 # Prometheus: бинарь (tools/) и TSDB (data/prometheus/) — скачиваются/собираются локально
 # ВАЖНО: только корневой /tools/, иначе игнорируется и исходный пакет ai/tools/
 /tools/
+models/
 data/prometheus/
 
 # node (pm2 глобальный, но пусть будет на всякий случай)

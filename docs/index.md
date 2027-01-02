@@ -15,7 +15,8 @@
 - авто-инциденты при падении/недоступности/таймауте heartbeat и уведомления в Telegram;
 - плагины и инструменты агента: один класс — один файл, встроенные и внешние
   каталоги рядом с exe;
-- локализация интерфейса RU/EN, Docker, сборка exe (PyInstaller,
-  `scripts/build_exe.py`), MkDocs-сайт (`scripts/push_docs.py`, GitHub Actions).
+- локализация интерфейса RU/EN, Docker, оконный режим (`--desktop` на
+  pywebview), сборка exe (PyInstaller, `scripts/build_exe.py`), MkDocs-сайт
+  (`scripts/push_docs.py`, GitHub Actions).
 
 Начните с [архитектуры](01-architecture.md) и [быстрого старта](02-quickstart.md).

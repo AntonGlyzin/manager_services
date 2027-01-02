@@ -34,7 +34,7 @@ from app_paths import APP_DIR, LOGS_DIR, SUPERVISOR_DIR
 
 from .backends.pm2 import Pm2Backend
 from .platform import CREATE_NO_WINDOW, kill_process_tree
-from .process import DEFAULT_ENTRYPOINTS, split_command
+from .process import DEFAULT_ENTRYPOINTS, python_script_command, split_command
 
 CONTROL_TYPES = ("none", "windows_service", "systemd", "pm2", "pid")
 CONTROL_ACTIONS = ("start", "stop", "restart")
@@ -377,11 +377,11 @@ def build_pid_launch(
                 "в каталоге не найден main.py/app.py/__main__.py/run.py — "
                 "укажите команду запуска вручную"
             )
-        command = [sys.executable, entrypoint]
+        command = python_script_command(entrypoint)
     else:
         cwd = path.parent
         if path.suffix.lower() == ".py":
-            command = [sys.executable, str(path)]
+            command = python_script_command(str(path))
         else:
             command = [str(path)]
     return {"command": command, "cwd": str(cwd)}
@@ -826,6 +826,7 @@ class ServiceController:
         env.setdefault("PYTHONUNBUFFERED", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYINSTALLER_SUPPRESS_SPLASH_SCREEN", "1")
         env["SERVICE_NAME"] = service_name
         exe_name = Path(command[0]).name.lower()
         is_python = (

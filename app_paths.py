@@ -39,6 +39,7 @@ KNOWLEDGE_DIR = APP_DIR / "knowledge"
 PLUGINS_DIR = APP_DIR / "plugins"
 AI_TOOLS_DIR = APP_DIR / "ai_tools"
 TOOLS_DIR = APP_DIR / "tools"  # бинарники llama.cpp/prometheus
+MODELS_DIR = APP_DIR / "models"  # локальные .gguf модели (llama-server)
 SUPERVISOR_DIR = RESOURCE_DIR / "supervisor"
 
 
@@ -67,6 +68,7 @@ def ensure_runtime_dirs() -> None:
         PLUGINS_DIR,
         AI_TOOLS_DIR,
         TOOLS_DIR,
+        MODELS_DIR,
     ):
         try:
             path.mkdir(parents=True, exist_ok=True)
@@ -81,6 +83,7 @@ __all__ = [
     "DATA_DIR",
     "KNOWLEDGE_DIR",
     "LOGS_DIR",
+    "MODELS_DIR",
     "PLUGINS_DIR",
     "RESOURCE_DIR",
     "SUPERVISOR_DIR",

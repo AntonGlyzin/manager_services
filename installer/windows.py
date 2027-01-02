@@ -131,6 +131,7 @@ def render_winsw_xml(
         ("PYTHONUNBUFFERED", "1"),
         ("PYTHONIOENCODING", "utf-8"),
         ("PYTHONUTF8", "1"),
+        ("PYINSTALLER_SUPPRESS_SPLASH_SCREEN", "1"),
     ):
         ET.SubElement(root, "env", {"name": key, "value": value})
 

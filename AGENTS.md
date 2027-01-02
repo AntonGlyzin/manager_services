@@ -116,6 +116,9 @@ runtime/              # управление процессами (managed + pm2
   logs.py             # read_log_tail
   priority.py         # понижение приоритета фонового потока (Windows/Linux)
   process_manager.py  # совместимый реэкспорт (ProcessManager = ProcessSupervisor)
+desktop/              # оконный (desktop) режим: pywebview-окно + встроенный uvicorn,
+                      # attach к запущенному менеджеру/службе или собственный сервер,
+                      # single-instance (lock+IPC), состояние окна, скрытие консоли Windows
 web/                  # FastAPI-слой, презентационный слой
   app.py              # тонкая обёртка: app = create_app() + реэкспорт get_process_manager
   factory.py          # create_app(): lifespan, middleware, роутеры, SQLAdmin, ошибки
@@ -178,7 +181,15 @@ scripts\setup_env.bat
 @rem или: python scripts\setup_env.py [--dev] [--with-node] [--with-pm2]
 @rem Linux/macOS: bash scripts/setup_env.sh --dev
 .venv\Scripts\python.exe run.py
+@rem нативное окно (pywebview) вместо браузера:
+.venv\Scripts\python.exe run.py --desktop
 ```
+
+Собранный `manager_services.exe` без аргументов запускает desktop-режим
+(`--desktop`); CLI и `service ...` требуют явных аргументов. Если менеджер уже
+запущен (например, службой ОС), окно подключается к нему и не останавливает
+при закрытии; собственный in-process сервер окна при закрытии останавливается.
+Подробности — `docs/11-desktop.md`; тесты — `tests/test_desktop.py`.
 
 Настройки LLM/RAG — в `.env` (или на странице `/settings`). Провайдер LLM:
 `LLM_PROVIDER=external` (OpenCode Go), `deepseek` (DeepSeek API) или `local`

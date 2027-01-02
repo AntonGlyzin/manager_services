@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PYINSTALLER_SUPPRESS_SPLASH_SCREEN=1"
 set "HERE=%~dp0"
 if exist "%HERE%manager_services.exe" (
     "%HERE%manager_services.exe" service install %*

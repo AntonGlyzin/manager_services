@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from app_paths import APP_DIR, LOGS_DIR, SUPERVISOR_DIR
+from app_paths import APP_DIR, LOGS_DIR, SUPERVISOR_DIR, is_frozen
 
 from .lifecycle import ProcessState, resolve_state, transition
 from .platform import CREATE_NO_WINDOW, assign_to_job, kill_process_tree
@@ -21,6 +21,13 @@ ROOT = APP_DIR
 
 # Точки входа, которые ищем в каталоге исходников сервиса по умолчанию.
 DEFAULT_ENTRYPOINTS = ("main.py", "app.py", "__main__.py", "run.py")
+
+
+def python_script_command(*args: str) -> List[str]:
+    """Команда запуска Python-скрипта (в frozen-exe — через скрытый режим exe)."""
+    if is_frozen():
+        return [sys.executable, "--python-script", *args]
+    return [sys.executable, *args]
 
 
 def split_command(text: str) -> List[str]:
@@ -213,6 +220,7 @@ def build_service_process(
             "PYTHONPATH": pythonpath,
             "SERVICE_NAME": name,
             "PROJECT_ROOT": str(ROOT),
+            "PYINSTALLER_SUPPRESS_SPLASH_SCREEN": "1",
         }
 
     if explicit:
@@ -231,7 +239,7 @@ def build_service_process(
             (name for name in DEFAULT_ENTRYPOINTS if (path / name).is_file()), None
         )
         if entrypoint:
-            command = [sys.executable, entrypoint]
+            command = python_script_command(entrypoint)
         else:
             error = (
                 "в каталоге не найден main.py/app.py/__main__.py/run.py — "
@@ -240,7 +248,7 @@ def build_service_process(
     else:
         cwd = path.parent
         if path.suffix.lower() == ".py":
-            command = [sys.executable, str(path)]
+            command = python_script_command(str(path))
         else:
             command = [str(path)]
 

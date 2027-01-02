@@ -188,7 +188,7 @@ def setup_admin(app) -> Admin:
     admin = Admin(
         app,
         engine,
-        title="иМС — админка",
+        title="iMS — админка",
         templates_dir=str(ADMIN_TEMPLATES_DIR),
     )
     admin.add_view(ServiceAdmin)

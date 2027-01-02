@@ -152,6 +152,16 @@ def test_schema_covers_all_settings_and_derived_sets():
     )
     assert SETTINGS["RAG_KNOWLEDGE_DIR"].default == "knowledge"
     assert SETTINGS["RAG_INDEX_DIR"].default == "data/index"
+    # Никаких абсолютных/пользовательских путей в дефолтах (чужой репозиторий на диске)
+    assert SETTINGS["LLAMA_SERVER_BIN"].default == "tools/llama.cpp/llama-server.exe"
+    assert (
+        SETTINGS["LLAMA_MODEL_PATH"].default
+        == "models/qwen2.5-3b-instruct-q4_k_m.gguf"
+    )
+    for key in ("LLAMA_SERVER_BIN", "LLAMA_MODEL_PATH"):
+        default = SETTINGS[key].default
+        assert "ai-engineering" not in default
+        assert "C:\\Users\\" not in default and ":\\" not in default
     assert DEFAULTS["LLM_PROVIDER"] == "external"
     assert DEFAULTS["LLM_MODELS"] == json.dumps(
         ["opencode-go/deepseek-v4.1-flash"], ensure_ascii=False

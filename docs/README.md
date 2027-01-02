@@ -35,10 +35,15 @@
 9. [Справочник REST API](09-api-reference.md) — эндпоинты, параметры, коды ответов.
 10. [Эксплуатация и диагностика](10-operations-and-troubleshooting.md) — запуск
     и остановка, миграции, pm2/legacy-режим, типовые проблемы и решения.
+11. [Оконный (desktop) режим](11-desktop.md) — запуск веб-консоли в нативном
+    окне (`--desktop`), подключение к менеджеру-службе, меню/ссылки/горячие
+    клавиши, настройка логирования `manager_client` при закрытом менеджере.
 
 ## Коротко о главном
 
-- **Запуск**: `.venv\Scripts\python.exe run.py` → <http://127.0.0.1:8000/>.
+- **Запуск**: `.venv\Scripts\python.exe run.py` → <http://127.0.0.1:8000/>
+  (или в нативном окне — `.venv\Scripts\python.exe run.py --desktop`, см.
+  [11-desktop.md](11-desktop.md)).
 - **LLM по умолчанию**: внешняя OpenCode Go (`opencode-go/deepseek-v4.1-flash`),
   ключ из `~/.opencode-token` или `LLM_EXTERNAL_API_KEY` в `.env`.
   Переключение на локальный `llama-server` — в `/settings` или кнопкой в шапке.

@@ -117,6 +117,7 @@ def test_render_winsw_xml_accounts_and_password_escape(tmp_path):
     assert root.findtext("stopparentprocessfirst") == "true"
     envs = {e.attrib["name"]: e.attrib["value"] for e in root.findall("env")}
     assert envs["PYTHONUTF8"] == "1"
+    assert envs["PYINSTALLER_SUPPRESS_SPLASH_SCREEN"] == "1"
 
     local = render_winsw_xml(
         _spec(tmp_path, user="LocalSystem"), tmp_path / "logs"
@@ -402,6 +403,7 @@ def test_render_systemd_unit_quotes_and_escapes(tmp_path):
     assert "Restart=on-failure" in unit
     assert "WantedBy=multi-user.target" in unit
     assert "Environment=PYTHONUTF8=1" in unit
+    assert "Environment=PYINSTALLER_SUPPRESS_SPLASH_SCREEN=1" in unit
     assert "%%" not in "".join(
         line for line in unit.splitlines() if line.startswith("ExecStart=")
     )

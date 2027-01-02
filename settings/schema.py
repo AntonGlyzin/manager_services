@@ -209,20 +209,18 @@ _SPECS: Tuple[SettingSpec, ...] = (
     SettingSpec(
         key="LLAMA_SERVER_BIN",
         type="str",
-        default=(
-            r"C:\Users\Antonio\Desktop\ai-engineering\tools\llama.cpp\llama-server.exe"
-        ),
+        default="tools/llama.cpp/llama-server.exe",
         group="local",
         label="Путь к llama-server.exe",
+        help="Относительный путь считается от корня приложения (рядом с run.py/exe).",
     ),
     SettingSpec(
         key="LLAMA_MODEL_PATH",
         type="str",
-        default=(
-            r"C:\Users\Antonio\Desktop\ai-engineering\models\qwen2.5-3b-instruct-q4_k_m.gguf"
-        ),
+        default="models/qwen2.5-3b-instruct-q4_k_m.gguf",
         group="local",
         label="Путь к .gguf модели",
+        help="Относительный путь считается от корня приложения (каталог models/).",
     ),
     SettingSpec(
         key="LLAMA_PORT",

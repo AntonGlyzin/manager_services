@@ -65,6 +65,7 @@ def render_systemd_unit(spec: ServiceSpec) -> str:
             "Environment=PYTHONUNBUFFERED=1",
             "Environment=PYTHONIOENCODING=utf-8",
             "Environment=PYTHONUTF8=1",
+            "Environment=PYINSTALLER_SUPPRESS_SPLASH_SCREEN=1",
             "Restart=on-failure",
             "RestartSec=5",
             "TimeoutStopSec=30",

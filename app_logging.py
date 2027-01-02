@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional, Tuple
@@ -150,7 +151,7 @@ def setup_manager_logging(
     _handlers.append(file_handler)
 
     console_handler: Optional[logging.Handler] = None
-    if console:
+    if console and sys.stderr is not None:
         formatter_cls = _ColorFormatter if color else logging.Formatter
         console_handler = _mark(logging.StreamHandler())
         console_handler.setFormatter(formatter_cls(_FILE_FORMAT, datefmt=_DATE_FORMAT))

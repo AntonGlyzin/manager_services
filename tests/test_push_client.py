@@ -401,6 +401,59 @@ def test_manager_client_log_connect_env(monkeypatch):
     assert client2.log_connection_events is True
 
 
+def test_manager_client_can_silence_and_throttle_connection_errors(monkeypatch):
+    import manager_client as mc
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(mc.time, "monotonic", lambda: clock["now"])
+    calls = []
+
+    def failing_transport(url, payload, headers):
+        calls.append(url)
+        return False, "URLError: down"
+
+    # Ошибки связи можно полностью отключить (менеджер закрыт окном)
+    silent = mc.ManagerClient(
+        "svc_silent_errors",
+        "http://127.0.0.1:8000",
+        transport=failing_transport,
+        log_connection_errors=False,
+    )
+    out = io.StringIO()
+    silent._saved_stderr = out
+    assert silent.send_heartbeat() is False
+    assert out.getvalue() == ""
+    assert calls  # попытка отправки при этом происходит
+
+    # Интервал троттлинга и флаг читаются из окружения
+    monkeypatch.setenv("MANAGER_LOG_CONNECT_ERRORS", "0")
+    monkeypatch.setenv("MANAGER_LOG_ERROR_INTERVAL", "120")
+    env_client = mc.ManagerClient.from_env(
+        "svc_env_errors", transport=failing_transport
+    )
+    assert env_client.log_connection_errors is False
+    assert env_client.error_log_interval == 120.0
+
+    monkeypatch.setenv("MANAGER_LOG_CONNECT_ERRORS", "1")
+    monkeypatch.setenv("MANAGER_LOG_ERROR_INTERVAL", "30")
+    env_client2 = mc.ManagerClient.from_env(
+        "svc_env_errors2", transport=failing_transport
+    )
+    assert env_client2.log_connection_errors is True
+    assert env_client2.error_log_interval == 30.0
+    out2 = io.StringIO()
+    env_client2._saved_stderr = out2
+    assert env_client2.send_heartbeat() is False
+    first = out2.getvalue()
+    assert "URLError: down" in first
+    clock["now"] += 10
+    assert env_client2.send_heartbeat() is False
+    assert out2.getvalue() == first  # троттлинг 30 с
+    clock["now"] += 25
+    assert env_client2.send_heartbeat() is False
+    assert out2.getvalue().count("URLError: down") == 2
+
+
 def test_process_memory_mb():
     value = process_memory_mb()
     assert isinstance(value, float) and value >= 0.0

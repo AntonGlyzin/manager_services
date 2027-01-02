@@ -131,7 +131,7 @@ def _package(make_zip: bool = True) -> Path:
         src = ROOT / source_name
         if src.is_dir():
             shutil.copytree(src, bundle / target_name)
-    for empty_dir in ("plugins", "ai_tools", "logs", "data"):
+    for empty_dir in ("plugins", "ai_tools", "logs", "data", "models"):
         (bundle / empty_dir).mkdir(parents=True, exist_ok=True)
     # Инструкции и примеры для пользовательских плагинов/инструментов рядом с exe.
     user_templates = {

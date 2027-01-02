@@ -112,6 +112,7 @@ async def _run_isolated_tool(
     env = os.environ.copy()
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYINSTALLER_SUPPRESS_SPLASH_SCREEN", "1")
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(APP_DIR) + (os.pathsep + existing if existing else "")
     proc = await asyncio.create_subprocess_exec(

@@ -50,9 +50,18 @@ C:\Python39x64\python.exe -m venv .venv
 ```
 
 Опции: `--host 127.0.0.1`, `--port 8000`, `--log-level info`, `--color`
-(цветные логи uvicorn; по умолчанию выключены).
+(цветные логи uvicorn; по умолчанию выключены), `--desktop` (нативное окно на
+`pywebview`) и `--desktop-debug` (окно с DevTools).
 
-Открой в браузере: <http://127.0.0.1:8000/>.
+Открой в браузере: <http://127.0.0.1:8000/>. Или запусти в нативном окне:
+
+```powershell
+.venv\Scripts\python.exe run.py --desktop
+```
+
+Собранный `manager_services.exe` без аргументов также открывает окно
+(подробности, горячие клавиши и поведение при закрытии — в
+[11-desktop.md](11-desktop.md)).
 
 При старте приложение:
 - создаёт/обновляет схему SQLite (`data/app.db`);
@@ -206,6 +215,8 @@ scripts\push_docs.bat --build-only
 необходимости, перегенерирует иконки (`scripts/make_icons.py`, буквы `MC` —
 без проблем со шрифтами), соберёт wheel `dist/client/manager_client-*.whl` и
 onefile по `manager_services.spec`, положит рядом с exe `knowledge/`, `docs/`,
-wheel `manager_client` и каталоги `plugins/`, `ai_tools/`. В CI
+wheel `manager_client` и каталоги `plugins/`, `ai_tools/`. Запуск
+`manager_services.exe` без аргументов открывает окно (`--desktop`), а CLI и
+установка службы передают аргументы явно. В CI
 (`build-exe.yml`) exe и wheel клиента собираются вместе и публикуются в
 GitHub Release; сайт документации — `pages.yml`.

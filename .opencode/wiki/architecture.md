@@ -107,7 +107,8 @@ dev/демо); `external` — только health-check без кода в се�
 | Наблюдение за сервисами | `logscan/`, `supervisor/sitecustomize.py`, `client/` (`manager_client`) | AST-шаблоны логов (`python_logging`/`sitecustomize`/`custom`), JSONL-обёртка stdout/stderr без правки кода, push-клиент `manager-client` (wheel, без спама ошибками: backoff + троттлинг) |
 | Расширения | `plugins/`, `ai/tools/`, `tools/`, `ai_tools/`, `plugins/` рядом с exe/cwd | автоподключение плагинов и инструментов; встроенные плагины RAG/логов/LLM |
 | Наблюдаемость | `observability/`, `web/metrics.py` | Sentry только при `SENTRY_DSN`; собственные HTTP/бизнес-метрики в формате Prometheus; `/health /ready /stats /metrics` |
-| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py`, `scripts/publish_tools.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, бинарники tools в релизе `tools-v1`, MkDocs-сайт и деплой |
+| Оконный режим | `desktop/` (`app.py`, `server.py`, `instance.py`, `state.py`, `console.py`) | pywebview-окно поверх веб-консоли: `run.py --desktop`, frozen exe без аргументов = desktop; attach к уже запущенному менеджеру/службе (не останавливает его) или собственный uvicorn в фоновом потоке (останавливается при закрытии окна; push/external-сервисы не трогаются); single-instance через `data/desktop.lock` + IPC-активацию; состояние окна в `data/desktop.json`, профиль webview в `data/webview/`; меню/горячие клавиши, внешние ссылки в системный браузер; скрытие консоли Windows у frozen-exe; `/health` отдаёт `X-Manager-Service` для распознавания |
+| Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py`, `scripts/publish_tools.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, бинарники tools в релизе `tools-v1`, MkDocs-сайт и деплой; в spec — `desktop`/`webview`/`web`, `assets/icon.{png,ico}` |
 | Служба ОС | `installer/` (`common.py`, `windows.py`, `linux.py`, `cli.py`), `scripts/install_service.bat|.sh`, `uninstall_service.bat|.sh` | `run.py service install|uninstall|start|stop|restart|status`: Windows — WinSW.NET462 2.15.0 (автоскачивание в `data/service` с проверкой SHA-256, SCM-учётка из `whoami`/`--account` или LocalSystem, пароль не хранится в XML, логи WinSW в `logs/service/`; при нехватке прав — самоповышение через UAC `ShellExecuteExW("runas")` с ожиданием и паузой на ошибке в окне администратора), Linux — systemd unit `/etc/systemd/system/<name>.service` (`User` из `SUDO_USER`/`--user`, journald, `Restart=on-failure`, `KillMode=mixed`); `--dry-run`, ожидание `/health` |
 
 ## 4. Потоки данных
@@ -169,9 +170,17 @@ incident (POST /api/incidents, авто-инцидент или retry) → incid
   (`LogSourceParser`), внешние каталоги `plugins/` и `ai_tools/` рядом с exe.
 - **Авто-инциденты**: падение managed-процесса, health-check, TTL heartbeat,
   ERROR/CRITICAL в err.log (окно + дедупликация) → pending-инцидент и Telegram.
+- **Оконный режим — опциональный слой, не меняющий веб/службу**: pywebview
+  импортируется лениво; если на целевом порту уже отвечает менеджер (служба
+  ОС), окно подключается и при закрытии ничего не останавливает; иначе
+  поднимает собственный uvicorn в потоке и гасит его при закрытии. Push и
+  external-сервисы — отдельные программы/службы, окном не управляются.
+  Повторный запуск активирует существующее окно (`desktop.lock` + IPC).
 - **Упаковка**: Docker и PyInstaller onefile (шаблоны/статика/supervisor внутри
   exe, данные и `.env` рядом с exe); сборка и упаковка — `scripts/build_exe.py`,
   документация — MkDocs + `scripts/push_docs.py`, CI собирает exe и сайт.
+  Один exe: frozen без аргументов = `--desktop`, CLI/служба — с явными
+  аргументами.
 
 ## 6. Что смотреть дальше
 

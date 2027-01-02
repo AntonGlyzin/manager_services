@@ -52,8 +52,8 @@
 | `LLM_LOCAL_BASE_URL` | `http://127.0.0.1:8080/v1` | Локальный llama-server |
 | `LLM_LOCAL_MODEL` | `qwen2.5-3b-instruct` | Локальная модель |
 | `LLM_LOCAL_API_KEY` | `sk-no-key-required` | Заглушка ключа для OpenAI-клиента |
-| `LLAMA_SERVER_BIN` | путь к `llama-server.exe` | Бинарь локальной LLM |
-| `LLAMA_MODEL_PATH` | путь к `.gguf` | Файл модели |
+| `LLAMA_SERVER_BIN` | `tools/llama.cpp/llama-server.exe` | Бинарь локальной LLM (относительно корня приложения; ставится `scripts/install_tools.py`) |
+| `LLAMA_MODEL_PATH` | `models/qwen2.5-3b-instruct-q4_k_m.gguf` | Файл модели (относительно корня приложения) |
 | `LLAMA_PORT` | `8080` | Порт |
 | `LLAMA_GPU_LAYERS` | `99` | `-ngl` |
 | `LLAMA_CONTEXT` | `4096` | `-c` |
