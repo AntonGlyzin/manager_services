@@ -2,11 +2,29 @@
 {% block title %}{{ t('Инструменты ИИ — иМС') }}{% endblock %}
 {% block content %}
 <h1>{{ t('Инструменты агента') }}</h1>
+<p class="muted">{{ t('Доступно инструментов') }}: <strong>{{ tools_count }}</strong></p>
 <p class="muted">
   {{ t('Инструменты — классы-наследники ') }}<span class="mono">AgentTool</span>{{ t(' из ') }}
   <span class="mono">ai/tools/</span>{{ t('. Модель не выполняет код: она просит вызвать инструмент по имени, а Python исполняет его по whitelist. Новый инструмент добавляется классом в ') }}
   <span class="mono">ai/tools/</span>{{ t(' (один инструмент — один файл; встроенные и внешние каталоги рядом с exe) и он появится здесь.') }}
 </p>
+
+<div class="panel" id="tool-runner">
+  <h3 style="margin-top:0">{{ t('Выполнить инструмент') }}</h3>
+  <div class="field">
+    <label for="tool-select">{{ t('Инструмент') }}</label>
+    <select id="tool-select"></select>
+  </div>
+  <div id="tool-params"></div>
+  <div class="toolbar" style="margin-bottom:0">
+    <button type="button" id="tool-run-btn">{{ t('Выполнить') }}</button>
+    <span id="tool-run-status" class="muted small"></span>
+  </div>
+  <div id="tool-run-output" style="display:none; margin-top:12px">
+    <div class="section-title">{{ t('Результат') }}</div>
+    <div id="tool-run-result" class="result-json"></div>
+  </div>
+</div>
 
 {% for tool in tools %}
 <div class="panel">
@@ -15,6 +33,7 @@
     <span class="pill">{{ tool.category }}</span>
     {% if tool.enabled %}
       <span class="badge b-done">{{ t('включён') }}</span>
+      <button type="button" class="secondary small" data-pick-tool="{{ tool.name }}">{{ t('Выполнить') }}</button>
     {% else %}
       <span class="badge b-disabled">{{ t('выключен') }}</span>
     {% endif %}
@@ -45,4 +64,240 @@
   {{ t('Инструмент ') }}<span class="mono">restart_service</span>{{ t(' выключен (MVP: ИИ только рекомендует).\n  Включить можно на странице ') }}<a href="/settings">{{ t('Настройки') }}</a>{{ t(' («Разрешить ИИ перезапуск сервисов»)\n  или переменной ') }}<span class="mono">ALLOW_RESTART=1</span>.
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+const TOOL_DEFS = {{ tools | tojson }};
+const toolsByName = {};
+TOOL_DEFS.forEach(function (tool) { toolsByName[tool.name] = tool; });
+const toolSelect = document.getElementById('tool-select');
+const paramsBox = document.getElementById('tool-params');
+const runBtn = document.getElementById('tool-run-btn');
+const runStatus = document.getElementById('tool-run-status');
+const runOutput = document.getElementById('tool-run-output');
+const runResult = document.getElementById('tool-run-result');
+
+function toolParamType(prop) {
+  const ptype = (prop && prop.type) || 'string';
+  if (Array.isArray(ptype)) {
+    for (let i = 0; i < ptype.length; i++) {
+      if (ptype[i] !== 'null') return ptype[i];
+    }
+    return 'string';
+  }
+  return ptype;
+}
+
+function renderToolSelect() {
+  TOOL_DEFS.forEach(function (tool) {
+    const opt = document.createElement('option');
+    opt.value = tool.name;
+    opt.textContent = tool.name + (tool.enabled ? '' : ' (' + tr('выключен') + ')');
+    opt.disabled = !tool.enabled;
+    toolSelect.appendChild(opt);
+  });
+  const firstEnabled = TOOL_DEFS.find(function (tool) { return tool.enabled; });
+  if (firstEnabled) toolSelect.value = firstEnabled.name;
+}
+
+function renderToolParams() {
+  paramsBox.innerHTML = '';
+  const tool = toolsByName[toolSelect.value];
+  if (!tool) {
+    runBtn.disabled = true;
+    return;
+  }
+  runBtn.disabled = false;
+  const schema = tool.parameters || {};
+  const props = schema.properties || {};
+  const required = schema.required || [];
+  const names = Object.keys(props);
+  if (!names.length) {
+    const empty = document.createElement('div');
+    empty.className = 'muted small';
+    empty.textContent = tr('Параметров нет.');
+    paramsBox.appendChild(empty);
+    return;
+  }
+  names.forEach(function (name) {
+    const prop = props[name] || {};
+    const ptype = toolParamType(prop);
+    const isRequired = required.indexOf(name) !== -1;
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+    const inputId = 'tool-param-' + name;
+    if (ptype === 'boolean') {
+      const label = document.createElement('label');
+      label.className = 'checkbox-row';
+      label.style.color = 'var(--text)';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.id = inputId;
+      input.checked = Boolean(prop.default);
+      input.dataset.paramName = name;
+      input.dataset.paramType = ptype;
+      label.appendChild(input);
+      const text = document.createElement('span');
+      text.textContent = name + (prop.description ? ' — ' + prop.description : '');
+      label.appendChild(text);
+      wrap.appendChild(label);
+    } else {
+      const label = document.createElement('label');
+      label.htmlFor = inputId;
+      label.textContent = name + (isRequired ? ' *' : '');
+      wrap.appendChild(label);
+      let input;
+      if (Array.isArray(prop.enum) && prop.enum.length) {
+        input = document.createElement('select');
+        if (!isRequired) {
+          const blank = document.createElement('option');
+          blank.value = '';
+          blank.textContent = '—';
+          input.appendChild(blank);
+        }
+        prop.enum.forEach(function (value) {
+          const opt = document.createElement('option');
+          opt.value = String(value);
+          opt.textContent = String(value);
+          input.appendChild(opt);
+        });
+        if (prop.default !== undefined && prop.default !== null) input.value = String(prop.default);
+      } else if (ptype === 'array' || ptype === 'object') {
+        input = document.createElement('textarea');
+        input.rows = 2;
+        input.placeholder = ptype === 'array' ? '[1, 2]' : '{"key": "value"}';
+        if (prop.default !== undefined && prop.default !== null) {
+          input.value = typeof prop.default === 'string' ? prop.default : JSON.stringify(prop.default);
+        }
+      } else if (ptype === 'integer' || ptype === 'number') {
+        input = document.createElement('input');
+        input.type = 'number';
+        input.step = ptype === 'integer' ? '1' : 'any';
+        if (prop.default !== undefined && prop.default !== null) input.value = String(prop.default);
+      } else {
+        input = document.createElement('input');
+        input.type = 'text';
+        if (prop.default !== undefined && prop.default !== null) input.value = String(prop.default);
+      }
+      input.id = inputId;
+      input.dataset.paramName = name;
+      input.dataset.paramType = ptype;
+      if (isRequired) input.required = true;
+      wrap.appendChild(input);
+      if (prop.description) {
+        const help = document.createElement('div');
+        help.className = 'help';
+        help.textContent = prop.description;
+        wrap.appendChild(help);
+      }
+    }
+    paramsBox.appendChild(wrap);
+  });
+}
+
+function collectToolParams(tool) {
+  const schema = tool.parameters || {};
+  const props = schema.properties || {};
+  const required = schema.required || [];
+  const params = {};
+  paramsBox.querySelectorAll('[data-param-name]').forEach(function (el) {
+    const name = el.dataset.paramName;
+    const ptype = el.dataset.paramType;
+    if (ptype === 'boolean') {
+      params[name] = Boolean(el.checked);
+      return;
+    }
+    const raw = el.value;
+    if (raw === '') {
+      if (required.indexOf(name) !== -1) {
+        throw new Error(tr('Заполните обязательный параметр: ') + name);
+      }
+      return;
+    }
+    if (ptype === 'integer' || ptype === 'number') {
+      const num = Number(raw);
+      if (!Number.isFinite(num)) {
+        throw new Error(tr('Параметр должен быть числом: ') + name);
+      }
+      params[name] = num;
+    } else if (ptype === 'array' || ptype === 'object') {
+      try {
+        params[name] = JSON.parse(raw);
+      } catch (e) {
+        throw new Error(tr('Некорректный JSON в параметре: ') + name);
+      }
+    } else {
+      params[name] = raw;
+    }
+  });
+  return params;
+}
+
+function showToolResult(data) {
+  runOutput.style.display = 'block';
+  runResult.style.borderColor = data.ok ? '' : 'var(--bad)';
+  if (!data.ok) {
+    runResult.textContent = data.error || tr('ошибка');
+  } else if (data.result !== null && data.result !== undefined) {
+    runResult.textContent = JSON.stringify(data.result, null, 2);
+  } else {
+    runResult.textContent = data.output || '';
+  }
+  runStatus.textContent = data.ok
+    ? tr('готово') + (data.duration_ms != null ? ' · ' + data.duration_ms + ' ms' : '')
+    : tr('ошибка');
+}
+
+async function runSelectedTool() {
+  const tool = toolsByName[toolSelect.value];
+  if (!tool) return;
+  let params;
+  try {
+    params = collectToolParams(tool);
+  } catch (e) {
+    toast(e.message, 'error');
+    return;
+  }
+  runBtn.disabled = true;
+  runStatus.textContent = tr('Выполняется…');
+  runOutput.style.display = 'none';
+  try {
+    const response = await fetch('/api/tools/' + encodeURIComponent(tool.name) + '/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ params: params })
+    });
+    let data = null;
+    try { data = await response.json(); } catch (e) { data = null; }
+    if (!response.ok) {
+      const detail = data && (data.detail || data.error);
+      const message = typeof detail === 'string' ? detail : (detail ? JSON.stringify(detail) : 'HTTP ' + response.status);
+      throw new Error(message);
+    }
+    showToolResult(data || {});
+  } catch (e) {
+    showToolResult({ ok: false, error: e && e.message ? e.message : String(e) });
+  } finally {
+    runBtn.disabled = false;
+    if (!runStatus.textContent || runStatus.textContent === tr('Выполняется…')) runStatus.textContent = '';
+  }
+}
+
+renderToolSelect();
+renderToolParams();
+toolSelect.addEventListener('change', function () {
+  renderToolParams();
+  runOutput.style.display = 'none';
+  runStatus.textContent = '';
+});
+runBtn.addEventListener('click', runSelectedTool);
+document.querySelectorAll('[data-pick-tool]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    toolSelect.value = btn.dataset.pickTool;
+    renderToolParams();
+    runOutput.style.display = 'none';
+    runStatus.textContent = '';
+    document.getElementById('tool-runner').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+});
 {% endblock %}

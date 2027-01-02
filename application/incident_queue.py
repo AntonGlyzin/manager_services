@@ -34,6 +34,18 @@ class IncidentQueue:
                 lease_seconds, max_attempts, now=now
             )
 
+    async def requeue_failed_llm(self, *, include_rejected: bool = True) -> int:
+        """Вернуть в очередь failed-инциденты с ошибками LLM.
+
+        ``include_rejected=True`` используется при старте воркера (смена
+        настроек/ключа перезапускает воркер); ``False`` — при восстановлении
+        доступности LLM, чтобы не повторять 400/401/403 бесконечно.
+        """
+        async with self._session_factory() as session:
+            return await IncidentRepository(session).requeue_failed_llm(
+                include_rejected=include_rejected
+            )
+
     async def heartbeat(
         self,
         incident_id: int,

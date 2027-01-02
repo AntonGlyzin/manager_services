@@ -3,23 +3,39 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from db.models import Incident, Service
 
 
+def _as_utc(dt: datetime) -> datetime:
+    """Привести дату к UTC.
+
+    SQLite не хранит tzinfo для ``DateTime(timezone=True)`` и возвращает naive
+    datetime, хотя в БД всегда пишется UTC (``db.models.utcnow``). Поэтому
+    naive-значение трактуем как UTC, а не как локальное время.
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def iso(dt: Optional[datetime]) -> Optional[str]:
-    """ISO-строка даты или None."""
-    return dt.isoformat() if dt else None
+    """ISO-строка даты в UTC с явным смещением (или None)."""
+    return _as_utc(dt).isoformat() if dt else None
 
 
 def fmt_dt(value) -> str:
-    """Формат даты для HTML-страниц."""
+    """Формат даты для HTML-страниц в локальном часовом поясе пользователя."""
     if not value:
         return "—"
     try:
-        return value.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if not isinstance(value, datetime):
+            return str(value)
+        return _as_utc(value).astimezone().strftime("%Y-%m-%d %H:%M:%S")
     except Exception:  # noqa: BLE001
         return str(value)
 

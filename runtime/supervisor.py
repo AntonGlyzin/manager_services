@@ -186,6 +186,10 @@ class ProcessSupervisor:
                 proc = self._managed.get("ai_worker")
                 if proc is not None:
                     proc.start()
+            if self._settings.flag("AUTOSTART_WORKER", "1") and "plugin_worker" not in pm2_names:
+                proc = self._managed.get("plugin_worker")
+                if proc is not None:
+                    proc.start()
             if (self._settings.get("LLM_PROVIDER", "external") == "local") and self._settings.flag(
                 "AUTOSTART_LLM", "1"
             ):
@@ -313,6 +317,8 @@ class ProcessSupervisor:
                     st["note"] = "провайдер LLM = external"
                 if name == "llama_server":
                     st["title"] = "Локальная LLM (llama-server)"
+                if name == "plugin_worker" and st.get("status") != "online":
+                    st["note"] = "запускается автоматически при первом тяжёлом плагине"
                 if name in self._service_names:
                     st["kind"] = "service"
                 items.append(st)

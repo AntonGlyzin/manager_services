@@ -49,7 +49,17 @@ def main() -> int:
 
         return tool_runner_main(sys.argv[2:])
 
+    import asyncio
+
     import uvicorn
+
+    # Windows: ProactorEventLoop при единичной ошибке accept (WinError 64/10054,
+    # клиент сбросил соединение до accept) закрывает слушающий сокет и сервер
+    # перестаёт принимать новые подключения. Для веб-процесса используем
+    # SelectorEventLoop (subprocess-ы в вебе не используются, только sync
+    # Popen в потоках).
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     parser = argparse.ArgumentParser(
         description="Менеджер сервисов — единая точка запуска (FastAPI + AI Worker)"
@@ -85,6 +95,7 @@ def main() -> int:
         log_level=args.log_level,
         use_colors=args.color,
         log_config=None,
+        loop="none",
     )
     return 0
 

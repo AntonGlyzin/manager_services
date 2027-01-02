@@ -78,8 +78,16 @@
 | `INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS` | `120` | Задержка/окно коалесcинга переиндексации после серии инцидентов, с |
 | `AUTOSTART_WORKER` | `1` | Запускать AI Worker вместе с вебом (если нет в pm2) |
 | `AUTOSTART_LLM` | `1` | Запускать llama-server при `LLM_PROVIDER=local` |
+| `AGENT_TOOL_LANGUAGE` | `ru` | Язык описаний инструментов для LLM (`ru`/`en`) |
+| `AGENT_SYSTEM_PROMPT` | встроенный текст | Системный промпт агента; можно переписать на другом языке. Плейсхолдеры `{tools}` (каталог доступных инструментов с количеством), `{tool_count}`. Если `{tools}` не указан — каталог добавляется в конец автоматически. Пусто — значение по умолчанию |
+| `AGENT_INCIDENT_PROMPT` | встроенный текст | Сообщение об инциденте; плейсхолдеры `{id}`, `{service}`, `{summary}`, `{created_at}`. Пусто — значение по умолчанию |
 | `AI_REQUESTS_LOG` | `<root>/data/ai_requests.jsonl` | Журнал запросов LLM |
 | `LOGS_DIR` | `<root>/logs` | Каталог логов для `get_recent_logs` |
+
+Многострочные текстовые поля (`AGENT_*_PROMPT`, `TELEGRAM_TEMPLATE_*`)
+хранятся в `.env` как JSON-строки (переносы строк экранируются) и
+редактируются на `/settings` в виде `textarea`. Кнопка «Сбросить по
+умолчанию» подставляет значение из схемы, после чего нужно сохранить форму.
 
 ## Настройки RAG
 
@@ -119,7 +127,18 @@ RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого и
 | `MANAGER_LOG_BACKUP_COUNT` | `5` | Ротация `logs/manager.log`: число архивных файлов `.1…N` |
 | `TELEGRAM_ENABLED` | `0` | Включить Telegram-уведомления |
 | `TELEGRAM_CHAT_ID` | пусто | Чат/канал получателя |
+| `TELEGRAM_PARSE_MODE` | `plain` | Формат сообщений: `plain`, `HTML` или `MarkdownV2` |
+| `TELEGRAM_TEMPLATE_INCIDENT_CREATED` | `🚨 Инцидент #{incident_id} создан...` | Шаблон события «инцидент создан»; `{incident_id}`, `{service_name}`, `{summary}` |
+| `TELEGRAM_TEMPLATE_INCIDENT_DONE` | `✅ Инцидент #{incident_id} разобран...` | Шаблон «инцидент разобран»; `{incident_id}`, `{service_name}`, `{icon}`, `{status}` |
+| `TELEGRAM_TEMPLATE_INCIDENT_FAILED` | `⚠️ Инцидент #{incident_id} не разобран...` | Шаблон «инцидент не разобран»; `{incident_id}`, `{service_name}`, `{error}`, `{icon}`, `{status}` |
+| `TELEGRAM_TEMPLATE_SERVICE_STATUS` | `{icon} Сервис {service_name}: {old_status} → {new_status}` | Шаблон смены статуса сервиса; `{service_name}`, `{old_status}`, `{new_status}`, `{icon}` |
 | `TELEGRAM_BOT_TOKEN` | пусто | Токен бота (секрет; задаётся в `/settings` или `.env`) |
+
+Шаблоны Telegram настраиваются на `/settings` (кнопка «Сбросить по
+умолчанию» возвращает исходный текст). Подставленные значения экранируются
+для выбранного `parse_mode` (HTML-сущности / `MarkdownV2`), чтобы символы
+`_`, `<`, `&` в именах сервисов и сводках не ломали разметку. Пустой шаблон
+использует значение по умолчанию.
 
 ## Что происходит при сохранении из `/settings`
 

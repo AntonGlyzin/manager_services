@@ -7,10 +7,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ai.presets import list_test_scenarios
 from application.incident_service import IncidentService
 from web.deps import get_incident_service, get_session
 from web.queries import db_stats, service_reports
-from web.schemas import IncidentCreate
+from web.schemas import IncidentCreate, TestIncidentCreate
 from web.serializers import incident_to_dict
 
 router = APIRouter()
@@ -38,6 +39,33 @@ async def api_create_incident(
         "status": incident.status,
         "service": svc.name,
         "summary": incident.summary,
+    }
+
+
+@router.get("/api/test-incidents")
+async def api_test_incidents():
+    """Базовые тестовые сценарии (не зависят от списка сервисов в БД)."""
+    return {"presets": list_test_scenarios()}
+
+
+@router.post("/api/incidents/test", status_code=201)
+async def api_create_test_incident(
+    payload: TestIncidentCreate,
+    service: IncidentService = Depends(get_incident_service),
+):
+    """Создать тестовый инцидент и дописать ошибку в лог его сервиса."""
+    incident, svc, log_path = await service.create_test(
+        preset=payload.preset,
+        service_name=payload.service_name,
+        summary=payload.summary,
+    )
+    return {
+        "id": incident.id,
+        "status": incident.status,
+        "service": svc.name,
+        "summary": incident.summary,
+        "preset": payload.preset,
+        "log_file": log_path.name,
     }
 
 

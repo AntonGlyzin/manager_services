@@ -39,6 +39,16 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
+def _fmt_local(dt: Optional[datetime]) -> str:
+    """Время в локальном поясе с явным смещением (для сообщений в лог)."""
+    if dt is None:
+        return "?"
+    try:
+        return _aware(dt).astimezone().isoformat(timespec="seconds")
+    except Exception:  # noqa: BLE001
+        return str(dt)
+
+
 def _parse_ts(value) -> datetime:
     if isinstance(value, datetime):
         return _aware(value) or datetime.now(timezone.utc)
@@ -73,6 +83,10 @@ def _parse_error_lines(data: str, service_name: str) -> List[dict]:
                     "msg": line,
                 }
             )
+            continue
+        if str(rec.get("source") or "").lower() == "test_incident":
+            # Синтетическая ошибка тестового инцидента: её уже сопровождает
+            # созданный инцидент, авто-инцидент по ней не нужен.
             continue
         level = str(rec.get("level") or "").upper()
         msg = str(rec.get("msg") or rec.get("message") or "")
@@ -214,7 +228,8 @@ class LogIncidentWatcher:
                 if latest_at is not None and candidate_at is not None and candidate_at <= latest_at:
                     print(
                         f"[log_watcher] {name}: ошибки старее последнего инцидента "
-                        f"#{latest.id} ({latest.created_at}) — пропускаю"
+                        f"#{latest.id} (инцидент: {_fmt_local(latest_at)}; "
+                        f"последняя ошибка: {_fmt_local(candidate_at)}) — пропускаю"
                     )
                     continue
                 summary = _build_summary(name, records, window)

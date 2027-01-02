@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ai.config import AiConfig
-from ai.presets import INCIDENT_PRESETS, PRESET_TITLES
+from ai.presets import INCIDENT_PRESETS, PRESET_TITLES, list_test_scenarios
 from application.incident_service import IncidentService
 from application.plugin_runner import PluginRunner
 from application.service_catalog import ServiceCatalog
@@ -23,6 +23,7 @@ from web.deps import (
     get_tool_catalog,
 )
 from web.docviewer import list_docs, render_doc
+from web.i18n import get_lang
 from web.queries import db_stats, service_reports
 from web.templating import templates
 
@@ -50,6 +51,7 @@ async def dashboard(
             "stats": stats_data,
             "presets": INCIDENT_PRESETS,
             "preset_titles": PRESET_TITLES,
+            "test_scenarios": list_test_scenarios(),
             "log_types": describe_log_types(),
             "llm_provider": config.llm_provider,
             "llm_model": config.llm_model,
@@ -144,5 +146,5 @@ async def tools_page(
 ):
     """Каталог инструментов агента: что есть и для чего используется."""
     return templates.TemplateResponse(
-        request, "tools.html", catalog.page_context()
+        request, "tools.html", catalog.page_context(lang=get_lang(request))
     )

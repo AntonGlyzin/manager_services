@@ -8,7 +8,7 @@ import time
 from sqlalchemy.exc import OperationalError
 
 from ai.config import AiConfig
-from ai.llm import LlmClient
+from ai.llm import LlmClient, probe_llm
 from ai.tools import discover_tools
 from app_config import ensure_env_file
 from db.session import init_db
@@ -37,6 +37,9 @@ async def run_once(config: AiConfig, *, drain: bool = True) -> int:
     await init_db()
     queue = IncidentQueue()
     await queue.requeue_stale(config.lease_seconds, config.max_attempts)
+    retried = await queue.requeue_failed_llm(include_rejected=True)
+    if retried:
+        print(f"[ai_worker] возвращено в очередь failed-инцидентов после ошибок LLM: {retried}")
     llm = LlmClient(config)
     reindexer = DebouncedReindexer(config.knowledge_debounce_seconds)
     on_knowledge = reindexer.mark_dirty if config.auto_reindex_after_incident else None
@@ -67,6 +70,12 @@ async def run_loop(config: AiConfig) -> None:
     await init_db()
     queue = IncidentQueue()
     await queue.requeue_stale(config.lease_seconds, config.max_attempts)
+    # Перезапуск воркера — это в т.ч. применение новых настроек LLM/ключа:
+    # даём failed-инцидентам с ошибками LLM (включая 400/401/403) шанс снова
+    # попасть в очередь уже с новой конфигурацией.
+    retried = await queue.requeue_failed_llm(include_rejected=True)
+    if retried:
+        print(f"[ai_worker] возвращено в очередь failed-инцидентов после ошибок LLM: {retried}")
     llm = LlmClient(config)  # один клиент и общий circuit breaker на процесс
     reindexer = DebouncedReindexer(config.knowledge_debounce_seconds)
     on_knowledge = reindexer.mark_dirty if config.auto_reindex_after_incident else None
@@ -78,6 +87,8 @@ async def run_loop(config: AiConfig) -> None:
         f"LLM={config.llm_base_url}; модель={config.llm_model}"
     )
     last_requeue = time.monotonic()
+    last_llm_recovery = time.monotonic()
+    llm_recovery_interval = max(30.0, float(config.retry_backoff_seconds) * 6.0)
     try:
         while True:
             try:
@@ -91,6 +102,23 @@ async def run_loop(config: AiConfig) -> None:
                         print(f"[ai_worker] requeue stale failed: {exc}")
                     last_requeue = now
 
+                # Если LLM снова доступна (например, поднялся llama-server),
+                # возвращаем failed-инциденты с временными ошибками LLM.
+                if now - last_llm_recovery >= llm_recovery_interval:
+                    last_llm_recovery = now
+                    try:
+                        if await asyncio.to_thread(probe_llm, config, 2.0):
+                            requeued = await queue.requeue_failed_llm(
+                                include_rejected=False
+                            )
+                            if requeued:
+                                print(
+                                    "[ai_worker] LLM доступна — возвращено в очередь "
+                                    f"failed-инцидентов: {requeued}"
+                                )
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[ai_worker] проверка доступности LLM failed: {exc}")
+
                 incident_id = await queue.claim_next(WORKER_ID)
                 if incident_id is None:
                     await asyncio.sleep(config.poll_interval)
@@ -99,7 +127,20 @@ async def run_loop(config: AiConfig) -> None:
                 processor = IncidentProcessor(
                     llm, config, rag=rag, worker_id=WORKER_ID
                 )
-                await processor.process(incident_id, on_knowledge_saved=on_knowledge)
+                ok = await processor.process(
+                    incident_id, on_knowledge_saved=on_knowledge
+                )
+                if ok:
+                    # Успешный разбор — признак, что LLM работает; можно
+                    # повторить инциденты, упавшие по её недоступности.
+                    requeued = await queue.requeue_failed_llm(
+                        include_rejected=False
+                    )
+                    if requeued:
+                        print(
+                            "[ai_worker] LLM работает — возвращено в очередь "
+                            f"failed-инцидентов: {requeued}"
+                        )
             except OperationalError as exc:
                 # SQLite может кратковременно вернуть «database is locked»
                 # (например, во время миграции/другого писателя) — не роняем воркер.

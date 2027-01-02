@@ -77,6 +77,7 @@ def test_openapi_contains_public_contract():
         "/api/jobs",
         "/api/settings",
         "/api/tools",
+        "/api/tools/{name}/run",
     ):
         assert path in paths, path
     assert "get" in paths["/api/services"]

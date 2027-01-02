@@ -47,10 +47,19 @@ class AgentTool(ABC):
     name: str = ""
     category: str = "diagnostics"
     description: str = ""
+    # Локализация для интерфейса и LLM: если description_en не задан,
+    # используется description (обратная совместимость с внешними инструментами).
+    description_en: str = ""
+    # Полная EN-схема параметров (опционально) или точечный перевод описаний.
+    parameters_en: Optional[dict] = None
+    param_descriptions_en: dict = {}
     parameters: dict = {"type": "object", "properties": {}, "required": []}
     # Где выполнять run(): inprocess (как встроенные, в AI Worker) или process
     # (отдельный процесс с жёстким таймаутом; по умолчанию для внешних ai_tools).
     isolation: str = "inprocess"
+    # Нужен ли инструменту RAG-конвейер в ToolContext.rag (для ручного запуска
+    # из веб-консоли, где RAG грузится лениво только под такие инструменты).
+    requires_rag: bool = False
 
     def __init__(self, ctx: ToolContext):
         self.ctx = ctx
@@ -59,14 +68,45 @@ class AgentTool(ABC):
     async def run(self, **kwargs) -> str:
         """Выполнить инструмент и вернуть строку (обычно JSON)."""
 
-    def schema(self) -> dict:
+    @classmethod
+    def _is_en(cls, lang: Optional[str]) -> bool:
+        return str(lang or "ru").strip().lower().startswith("en")
+
+    @classmethod
+    def localized_description(cls, lang: Optional[str] = "ru") -> str:
+        """Описание инструмента на выбранном языке (fallback на RU)."""
+        if cls._is_en(lang) and cls.description_en:
+            return cls.description_en
+        return cls.description
+
+    @classmethod
+    def localized_parameters(cls, lang: Optional[str] = "ru") -> dict:
+        """JSON-схема параметров с локализованными описаниями."""
+        if not cls._is_en(lang):
+            return cls.parameters
+        if cls.parameters_en:
+            return cls.parameters_en
+        overrides = cls.param_descriptions_en or {}
+        if not overrides:
+            return cls.parameters
+        params = dict(cls.parameters)
+        properties = {}
+        for pname, prop in (cls.parameters.get("properties") or {}).items():
+            item = dict(prop)
+            if pname in overrides:
+                item["description"] = overrides[pname]
+            properties[pname] = item
+        params["properties"] = properties
+        return params
+
+    def schema(self, lang: Optional[str] = "ru") -> dict:
         """Схема в формате OpenAI tools (её видит модель)."""
         return {
             "type": "function",
             "function": {
                 "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
+                "description": type(self).localized_description(lang),
+                "parameters": type(self).localized_parameters(lang),
             },
         }
 
@@ -76,12 +116,12 @@ class AgentTool(ABC):
         return True
 
     @classmethod
-    def metadata(cls, ctx: Optional[ToolContext] = None) -> dict:
+    def metadata(cls, ctx: Optional[ToolContext] = None, lang: Optional[str] = "ru") -> dict:
         """Описание инструмента для веб-интерфейса (каталог инструментов)."""
         return {
             "name": cls.name,
             "category": cls.category,
-            "description": cls.description,
-            "parameters": cls.parameters,
+            "description": cls.localized_description(lang),
+            "parameters": cls.localized_parameters(lang),
             "enabled": cls.enabled(ctx),
         }

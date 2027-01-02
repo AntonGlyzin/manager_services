@@ -74,6 +74,16 @@ class GetRecentLogsTool(AgentTool):
         "последних логов, запрошенный у push-клиента при инциденте, чтобы "
         "увидеть ошибку и контекст, что ей предшествовал."
     )
+    description_en = (
+        "Returns recent service log records (JSONL) filtered by minimum level "
+        "(DEBUG/INFO/WARNING/ERROR). Includes the latest log snapshot requested "
+        "from a push client on incident to see the error and preceding context."
+    )
+    param_descriptions_en = {
+        "service_name": "Service name, e.g. svc_payments",
+        "limit": "How many recent records to return (1-50)",
+        "min_level": "Minimum level",
+    }
     parameters = {
         "type": "object",
         "properties": {

@@ -31,6 +31,14 @@
         {% elif field.type in ('int', 'float') %}
         <input id="set-{{ field.key }}" type="number" step="{{ '1' if field.type == 'int' else 'any' }}"
                data-setting="{{ field.key }}" value="{{ field.value }}">
+        {% elif field.type == 'text' %}
+        <textarea id="set-{{ field.key }}" data-setting="{{ field.key }}"
+                  rows="{{ 12 if field.key == 'AGENT_SYSTEM_PROMPT' else (6 if field.key == 'AGENT_INCIDENT_PROMPT' else 4) }}">{{ field.value }}</textarea>
+        <div style="margin-top:6px">
+          <button type="button" class="secondary small reset-default"
+                  data-target="set-{{ field.key }}"
+                  data-default="{{ field.default }}">{{ t('Сбросить по умолчанию') }}</button>
+        </div>
         {% else %}
         <input id="set-{{ field.key }}" type="text" data-setting="{{ field.key }}" value="{{ field.value }}">
         {% endif %}
@@ -285,6 +293,17 @@ document.getElementById('btn-reindex-settings').addEventListener('click', async 
       watchJob(data.id, document.getElementById('reindex-job'), loadRagStatus);
     }
   } catch (e) { status.textContent = ''; toast('Ошибка сети: ' + e, 'error'); }
+});
+
+// ---------- сброс текстовых полей (промпты, шаблоны) к значению по умолчанию ----------
+document.querySelectorAll('.reset-default').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    const target = document.getElementById(btn.getAttribute('data-target') || '');
+    if (!target) return;
+    target.value = btn.getAttribute('data-default') || '';
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+    toast('Подставлено значение по умолчанию — нажмите «Сохранить настройки»', 'ok');
+  });
 });
 
 const tgTestBtn = document.getElementById('btn-telegram-test');

@@ -274,6 +274,86 @@ def test_manager_client_backoff_on_failures():
     assert len(calls) == 1  # остальные попытки пропущены на время backoff
 
 
+def test_manager_client_logs_connection_transitions_and_throttles_retries(monkeypatch):
+    """Пишем только переходы связи: первое подключение, напоминания и восстановление."""
+    import manager_client as mc
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(mc.time, "monotonic", lambda: clock["now"])
+    state = {"ok": False}
+    calls: list[str] = []
+
+    def transport(url, payload, headers):
+        calls.append(url)
+        return state["ok"], "ok" if state["ok"] else "URLError: down"
+
+    client = mc.ManagerClient(
+        "svc_conn", "http://127.0.0.1:8000", transport=transport
+    )
+    old_stderr = sys.stderr
+    buf = io.StringIO()
+    sys.stderr = buf
+    try:
+        client.redirect_stderr(tee=False)
+        # 3 неудачные попытки: первая логируется, следующие подавляются до 60 с
+        assert client.send_heartbeat() is False
+        clock["now"] += 20
+        assert client.send_heartbeat() is False
+        clock["now"] += 20
+        assert client.send_heartbeat() is False
+        assert len(calls) == 3
+        # спустя 60 с — напоминание с номером попытки и счётчиком подавленных
+        clock["now"] += 40
+        assert client.send_heartbeat() is False
+        # менеджер поднялся — одно сообщение о подключении, дальше без спама
+        state["ok"] = True
+        clock["now"] += 20
+        assert client.send_heartbeat() is True
+        clock["now"] += 15
+        assert client.send_heartbeat() is True
+        # снова упал и восстановился — сообщение о восстановлении
+        state["ok"] = False
+        client._backoff_until = 0.0
+        assert client.send_heartbeat() is False
+        state["ok"] = True
+        client._backoff_until = 0.0
+        clock["now"] += 5
+        assert client.send_heartbeat() is True
+    finally:
+        client.stop(restore_stderr=True)
+        sys.stderr = old_stderr
+    out = buf.getvalue()
+    assert out.count("подключён к http://127.0.0.1:8000") == 1
+    # Первая ошибка + напоминание спустя 60 с, затем новая после восстановления
+    assert out.count("/api/heartbeat: URLError: down") == 3
+    assert "попытка" not in out
+    assert "повторов" not in out
+    assert "неудачных попыток" not in out
+    assert out.count("подключение восстановлено") == 1
+    assert "недоступен" not in out and "ошибок:" not in out
+
+    # Логирование событий подключения можно отключить
+    silent = mc.ManagerClient(
+        "svc_silent",
+        "http://127.0.0.1:8000",
+        transport=lambda url, payload, headers: (True, "ok"),
+        log_connection_events=False,
+    )
+    out2 = io.StringIO()
+    silent._saved_stderr = out2
+    assert silent.send_heartbeat() is True
+    assert out2.getvalue() == ""
+
+
+def test_manager_client_log_connect_env(monkeypatch):
+    monkeypatch.setenv("MANAGER_LOG_CONNECT", "0")
+    client = ManagerClient.from_env("svc_noconn", transport=lambda u, p, h: (True, "ok"))
+    assert client.log_connection_events is False
+    monkeypatch.setenv("MANAGER_LOG_CONNECT", "1")
+    client2 = ManagerClient.from_env("svc_conn2", transport=lambda u, p, h: (True, "ok"))
+    assert client2.log_connection_events is True
+
+
 def test_process_memory_mb():
     value = process_memory_mb()
     assert isinstance(value, float) and value >= 0.0

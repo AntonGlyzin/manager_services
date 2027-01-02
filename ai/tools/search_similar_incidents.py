@@ -12,11 +12,21 @@ class SearchSimilarIncidentsTool(AgentTool):
 
     name = "search_similar_incidents"
     category = "knowledge"
+    requires_rag = True
     description = (
         "Ищет в базе знаний похожие инциденты (включая ранее разобранные "
         "AI Worker'ом), шаблоны логов и правила (runbook). Используй, чтобы "
         "опереться на прошлый опыт и процедуры."
     )
+    description_en = (
+        "Searches the knowledge base for similar incidents (including those "
+        "analyzed earlier by the AI Worker), log templates and runbooks. Use it "
+        "to rely on previous experience and procedures."
+    )
+    param_descriptions_en = {
+        "query": "Search query, e.g. 'payment gateway timeout'",
+        "top_k": "How many results to return (1-5)",
+    }
     parameters = {
         "type": "object",
         "properties": {

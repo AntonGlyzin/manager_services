@@ -22,6 +22,10 @@ class ExampleServiceCountTool(AgentTool):
         "Возвращает количество сервисов, зарегистрированных в менеджере. "
         "Пример пользовательского инструмента; параметров не требует."
     )
+    description_en = (
+        "Returns the number of services registered in the manager. "
+        "An example custom tool; takes no parameters."
+    )
     parameters = {
         "type": "object",
         "properties": {},

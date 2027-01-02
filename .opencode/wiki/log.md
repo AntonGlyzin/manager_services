@@ -282,3 +282,39 @@ ag/runtime.py + настройка RAG_CPU_THREADS (по умолчанию 2, 0
 - `manager_client`: кольцевой буфер последних логов (все уровни, включая отфильтрованные INFO/WARNING; `recent_log_lines` / `MANAGER_LOG_BUFFER_LINES`, по умолчанию 200); `send_log` и `send_heartbeat` обрабатывают `diagnostics` в ответе и автоматически отправляют `POST /api/services/<name>/diagnostics` со снимком; `send_log` передаёт `ts`, буфер содержит последние записи.
 - Сервер: новый endpoint `POST /api/services/<name>/diagnostics`, `LogIngestService.save_snapshot` пишет `logs/<name>.snapshot.log` атомарно; `safe_log_path` поддерживает stream `snapshot`; `_read_logs` (`get_recent_logs`) читает out/err/snapshot, сортирует по ts и убирает дубли; default `min_level=INFO`, enum включает DEBUG.
 - Тесты: +`tests/test_push_diagnostics.py` (снимок по ответу на ERROR и heartbeat, серверный снимок/дедуп/сортировка, heartbeat diagnostics); `pytest -q` → 107 passed.
+
+
+## [2027-01-01] fix/feat | UTC→локальное время инцидентов, базовые тестовые инциденты с логом ошибки, plugin_worker по умолчанию
+- Время инцидентов: SQLite отдаёт naive UTC из `DateTime(timezone=True)` → `web/serializers.py` (`_as_utc`, `iso` с `+00:00`, `fmt_dt` в локальном поясе) и JS `fmtIncidentDate` (`new Date(iso)`); теперь «Создан» совпадает с часами машины.
+- `ai/presets.py`: `TEST_INCIDENTS` (сервис, сводка, `log_level`/`log_message`) + `list_test_scenarios`/`get_test_scenario`; `INCIDENT_PRESETS`/`PRESET_TITLES` сохранены. `application/test_incidents.py`: JSONL-запись ошибки в `logs/<service>.err.log` (`source: test_incident`). `IncidentService.create_test` + `POST /api/incidents/test`, `GET /api/test-incidents`; сервис создаётся автоматически (`push`), а `LogIncidentWatcher` пропускает синтетические записи. Подсказки сервиса всегда включают базовые сценарии; UI — выбор сценария + необязательный сервис.
+- `plugin_worker`: автозапуск в `ProcessSupervisor.autostart` при `AUTOSTART_WORKER` (плюс ленивый старт остался), пометка в статусе; имя зарезервировано в `RESERVED_SERVICE_NAMES` и `ProcessService.CORE_PROCESSES`; кнопки start/stop/restart — ручное управление.
+- Документация: `docs/03`, `docs/04`, `docs/07`, `docs/09`. Тесты: +`tests/test_test_incidents.py`; `pytest -q` → 113 passed.
+
+## [2027-01-01] feat | локализация инструментов, динамический каталог инструментов в промпте, промпты и Telegram-шаблоны в настройках
+- Инструменты агента: `AgentTool.description_en`/`param_descriptions_en`/`parameters_en`, локализованные `schema(lang)`/`metadata(lang)`; встроенные инструменты получили EN-описания и описания параметров; `/tools` и `GET /api/tools?lang=` следуют языку интерфейса (fallback на RU для внешних инструментов без перевода).
+- Динамический промпт: `ai/prompts.py` подставляет в системный промпт реально доступные LLM инструменты (`{tools}` — количество, имена, категории, описания, параметры; `{tool_count}`); если `{tools}` не указан, каталог добавляется в конец; выключенные инструменты (`enabled(ctx)=False`, например `restart_service` при `ALLOW_RESTART=0`) в модель не передаются.
+- Настройки промптов: `AGENT_SYSTEM_PROMPT`, `AGENT_INCIDENT_PROMPT` (тип `text`, многострочные поля в `.env` как JSON-строки), `AGENT_TOOL_LANGUAGE` (`ru`/`en`); пустое значение → дефолт; на `/settings` кнопка «Сбросить по умолчанию» для текстовых полей. Дефолты вынесены в `settings/prompt_defaults.py`, чтобы избежать цикла `settings.schema → ai`.
+- Telegram: `TELEGRAM_PARSE_MODE` (`plain`/`HTML`/`MarkdownV2`) и шаблоны `TELEGRAM_TEMPLATE_INCIDENT_CREATED/DONE/FAILED/SERVICE_STATUS` с плейсхолдерами; значения экранируются под выбранный parse_mode, `parse_mode` передаётся в Bot API; дефолты — `settings/telegram_defaults.py`.
+- Документация: `docs/06`, `docs/08`, `docs/09`, `ai_tools/README.md`, `ai_tools/_example_tool.py`. Тесты: +`tests/test_tools_localization_and_prompts.py`, `tests/test_telegram_templates.py`; `pytest -q` → 129 passed.
+
+## [2027-01-01] fix | автоповтор failed-инцидентов после ошибок LLM (401/недоступность)
+- Причина «висящих» #9–#11: LLM отвечала 401 (`LlmClientError`, неверный ключ), а `IncidentProcessor` помечал такие инциденты `failed` без повторов; после смены ключа/провайдера старые failed никто не возвращал в очередь.
+- `IncidentRepository.requeue_failed_llm(include_rejected=True)` + `IncidentQueue.requeue_failed_llm`: возвращает `failed` с `last_error LIKE 'LLM unavailable%'`/`'LLM request rejected%'` в `pending` (`attempts=0`, старые анализы удаляются). AI Worker вызывает его при старте (`run_once`/`run_loop`, оба типа ошибок — перезапуск после смены настроек/ключа) и в цикле после успешного разбора или при `probe_llm()==True` (только `LLM unavailable`).
+- `application/incident_processor.py`: убран двойной префикс `LLM request rejected: LLM request rejected: ...`.
+- Инциденты #9–#11 возвращены в очередь через существующий `POST /api/incidents/{id}/retry` и разобраны AI Worker (`done`).
+- Тесты: +`test_requeue_failed_llm_recovers_only_llm_errors`, проверка отсутствия двойного префикса; `docs/06` обновлён.
+
+## [2027-01-01] fix | границы чанков RAG (не разрезать слова/строки)
+- `rag/chunking.py`: `_window` раньше начинал следующее окно как `end - overlap` без выравнивания, из-за чего чанк мог начинаться с середины слова (в `chunks.jsonl` встречалось `зов, ...`); конец окна искался только по пробелу. Теперь `_find_end` выбирает границу по переносу строки → концу предложения → пробелу (во второй половине окна), а `_next_start` выравнивает начало по границе слова (при необходимости отступая к началу слова); для длинных слов без пробелов остаётся жёсткий рез, для `overlap >= size` цикл защищён от зацикливания.
+- Тесты: +`tests/test_rag_chunking.py` (слова/строки не режутся, перекрытие сохраняется, инцидентный текст, overlap=0/большой, длинное слово); документация `docs/05-rag.md` обновлена; индекс пересобран.
+
+## [2027-01-02] docs | жизненные циклы external/push и выбор режима
+- `docs/01-architecture.md`: добавлены диаграммы «Жизненный цикл external-сервиса» и «Жизненный цикл push-сервиса» (health-check, heartbeat/TTL, логи/диагностика, инциденты), раздел «Как выбрать режим» (managed как SPOF, pm2 не режим, а бэкенд, смешивание режимов).
+- `docs/04-services-and-logs.md`: краткая подсказка по выбору режима со ссылкой на диаграммы; `.opencode/wiki/architecture.md` синхронизирована.
+
+## [2027-01-02] feat | ручной запуск инструментов агента на /tools
+- `application/tool_catalog.py`: `ToolCatalog.run_tool(name, params, session)` — валидация и приведение параметров по JSON-схеме (`_validate_params`/`_coerce_value`), проверка `enabled(ctx)`, ленивая загрузка RAG для инструментов с `requires_rag`, вызов через `ai.agent._call_tool` (таймаут `TOOL_CALL_TIMEOUT`, внешние — в изолированном процессе); ошибки выполнения возвращаются как `ok: false`.
+- `web/routers/tools.py`: `POST /api/tools/{name}/run` (тело `{params}`), аудит `tool.run`; `web/schemas.py`: `ToolRunRequest`.
+- `web/templates/tools.html`: панель «Выполнить инструмент» (выбор инструмента, динамические поля по схеме: текст/число/флаг/enum/JSON, результат, статус) + кнопка «Выполнить» в карточках; i18n RU/EN.
+- `ai/tools/base.py`: атрибут `requires_rag`; у `search_similar_incidents` = True.
+- Документация: `docs/03`, `docs/06`, `docs/09`; тесты: `tests/test_tool_run_api.py`; OpenAPI-контракт дополнен.

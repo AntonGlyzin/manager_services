@@ -87,15 +87,16 @@
 
 <h2>Инциденты</h2>
 <div class="toolbar">
-  <span class="muted">Создать тестовый инцидент из сервиса:</span>
-  <select id="incident-service" title="Сервис из таблицы services">
-    <option value="">— нет сервисов —</option>
+  <span class="muted">Тестовый сценарий:</span>
+  <select id="incident-preset" style="max-width:460px" title="Базовые тестовые сценарии и подсказки из знаний сервиса"></select>
+  <span class="muted">Сервис:</span>
+  <select id="incident-service" title="Необязательно: сервис из БД; пусто — сервис сценария создаётся автоматически">
+    <option value="">— сервис сценария (авто) —</option>
   </select>
-  <select id="incident-suggestion" style="max-width:460px" title="Готовая сводка из шаблонов логов сервиса"></select>
   <button type="button" onclick="createIncident()">Создать (в очередь)</button>
 </div>
 <textarea id="incident-summary" rows="2" style="width:100%;margin-bottom:12px;resize:none"
-          placeholder="Сводка инцидента — выберите подсказку выше или напишите свою"></textarea>
+          placeholder="Сводка инцидента — выберите сценарий выше или напишите свою; к тестовому инциденту добавляется запись ошибки в лог сервиса"></textarea>
 <div class="table-scroll">
 <table>
   <thead>
@@ -577,9 +578,40 @@ async function loadServices() {
   } catch (e) { /* ignore */ }
 }
 
-// ---------- тестовый инцидент из добавленного сервиса ----------
-let incidentSuggestions = [];
+// ---------- тестовые инциденты: базовые сценарии + подсказки сервиса ----------
+const testScenarios = {{ test_scenarios | tojson }};
+let incidentScenarios = [];
 let incidentServicesSig = null;
+
+function buildBaseScenarioOptions() {
+  return testScenarios.map(function (s) {
+    return {
+      key: s.key,
+      title: s.title + ' (' + s.service + ')',
+      summary: s.summary
+    };
+  });
+}
+
+function renderIncidentScenarioOptions(items, preferredKey) {
+  const sel = document.getElementById('incident-preset');
+  const summary = document.getElementById('incident-summary');
+  incidentScenarios = items || [];
+  if (!incidentScenarios.length) {
+    sel.innerHTML = '<option value="">— нет сценариев —</option>';
+    return;
+  }
+  sel.innerHTML = incidentScenarios.map(function (s, i) {
+    return '<option value="' + i + '" title="' + esc(s.summary) + '">' + esc(s.title) + '</option>';
+  }).join('');
+  let idx = 0;
+  if (preferredKey) {
+    const found = incidentScenarios.findIndex(function (s) { return s.key === preferredKey; });
+    if (found >= 0) idx = found;
+  }
+  sel.value = String(idx);
+  summary.value = incidentScenarios[idx].summary || '';
+}
 
 function renderIncidentServices() {
   const sel = document.getElementById('incident-service');
@@ -587,39 +619,41 @@ function renderIncidentServices() {
   if (sig === incidentServicesSig) return; // список не менялся — не сбрасываем выбор
   incidentServicesSig = sig;
   const prev = sel.value;
-  if (!servicesCache.length) {
-    sel.innerHTML = '<option value="">— нет сервисов —</option>';
-    document.getElementById('incident-suggestion').innerHTML = '';
-    return;
-  }
-  sel.innerHTML = servicesCache.map(function (s) {
-    return '<option value="' + s.id + '">' + esc(s.name) + '</option>';
-  }).join('');
+  sel.innerHTML = '<option value="">— сервис сценария (авто) —</option>' +
+    servicesCache.map(function (s) {
+      return '<option value="' + s.id + '">' + esc(s.name) + '</option>';
+    }).join('');
   if (prev && servicesCache.some(function (s) { return String(s.id) === prev; })) sel.value = prev;
-  loadIncidentSuggestions();
+  loadIncidentScenarios();
 }
 
-async function loadIncidentSuggestions() {
+async function loadIncidentScenarios() {
   const sel = document.getElementById('incident-service');
   const id = sel.value;
-  const sug = document.getElementById('incident-suggestion');
-  const summary = document.getElementById('incident-summary');
-  if (!id) { sug.innerHTML = ''; return; }
+  const presetSel = document.getElementById('incident-preset');
+  const cur = incidentScenarios[Number(presetSel.value)];
+  const currentKey = cur ? cur.key : null;
+  if (!id) {
+    renderIncidentScenarioOptions(buildBaseScenarioOptions(), currentKey);
+    return;
+  }
   try {
     const resp = await fetch('/api/services/' + id + '/incident-suggestions');
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      renderIncidentScenarioOptions(buildBaseScenarioOptions(), currentKey);
+      return;
+    }
     const data = await resp.json();
-    incidentSuggestions = data.suggestions || [];
-    sug.innerHTML = incidentSuggestions.map(function (s, i) {
-      return '<option value="' + i + '" title="' + esc(s.summary) + '">' + esc(s.title) + '</option>';
-    }).join('');
-    if (incidentSuggestions.length) summary.value = incidentSuggestions[0].summary;
+    const items = (data.suggestions || []).map(function (s) {
+      return { key: s.key || null, title: s.title, summary: s.summary };
+    });
+    renderIncidentScenarioOptions(items, currentKey);
   } catch (e) { /* ignore */ }
 }
 
-document.getElementById('incident-service').addEventListener('change', loadIncidentSuggestions);
-document.getElementById('incident-suggestion').addEventListener('change', function () {
-  const item = incidentSuggestions[Number(this.value)];
+document.getElementById('incident-service').addEventListener('change', loadIncidentScenarios);
+document.getElementById('incident-preset').addEventListener('change', function () {
+  const item = incidentScenarios[Number(this.value)];
   if (item) document.getElementById('incident-summary').value = item.summary;
 });
 
@@ -647,7 +681,11 @@ document.getElementById('services-body').addEventListener('click', function (ev)
 let incidentsSig = null;
 function fmtIncidentDate(iso) {
   if (!iso) return '—';
-  return String(iso).replace('T', ' ').slice(0, 19);
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso).replace('T', ' ').slice(0, 19);
+  const pad = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+    pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 function renderIncidents(items) {
   const body = document.getElementById('incidents-body');
@@ -712,33 +750,39 @@ document.getElementById('btn-reindex').addEventListener('click', async function 
 async function createIncident() {
   const sel = document.getElementById('incident-service');
   const opt = sel.options[sel.selectedIndex];
-  const serviceName = opt ? opt.textContent.trim() : '';
+  const serviceName = (sel.value && opt) ? opt.textContent.trim() : '';
+  const presetSel = document.getElementById('incident-preset');
+  const scenario = incidentScenarios[Number(presetSel.value)];
   const summary = document.getElementById('incident-summary').value.trim();
-  if (!sel.value || !serviceName) {
-    toast('Сначала добавьте сервис на дашборде', 'error');
-    return;
-  }
   if (summary.length < 3) {
     toast('Заполните сводку инцидента (минимум 3 символа)', 'error');
     return;
   }
+  const body = { summary: summary };
+  if (serviceName) body.service_name = serviceName;
+  if (scenario && scenario.key) body.preset = scenario.key;
   try {
-    const resp = await fetch('/api/incidents', {
+    const resp = await fetch('/api/incidents/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ service_name: serviceName, summary: summary })
+      body: JSON.stringify(body)
     });
     const data = await resp.json().catch(function () { return {}; });
     if (!resp.ok) {
       toast('Ошибка создания: ' + (data.detail || resp.status), 'error');
       return;
     }
-    toast('Инцидент #' + data.id + ' создан и поставлен в очередь', 'ok');
+    toast('Инцидент #' + data.id + ' создан, лог: ' + (data.log_file || '—'), 'ok');
     setTimeout(function () { location.reload(); }, 600);
   } catch (e) { toast('Ошибка сети: ' + e, 'error'); }
 }
 
 // ---------- периодическое обновление ----------
+// Общие JS-помощники (esc/toast) определены в base.html после блока content,
+// поэтому первичную отрисовку сценариев делаем после загрузки DOM.
+window.addEventListener('DOMContentLoaded', function () {
+  renderIncidentScenarioOptions(buildBaseScenarioOptions(), null);
+});
 loadProcesses();
 loadServices();
 loadIncidents();

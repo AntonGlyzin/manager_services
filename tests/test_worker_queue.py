@@ -15,6 +15,7 @@ from ai.worker import (
     process_incident,
     requeue_stale_incidents,
 )
+from application.incident_queue import IncidentQueue
 from conftest import unique_name
 from db.models import AiAnalysis, Incident, Service
 from db.session import SessionLocal, init_db
@@ -142,6 +143,8 @@ async def test_failure_retry_and_unfinished_agent():
     async with SessionLocal() as s:
         inc = await s.get(Incident, inc_id)
         assert inc.status == "failed"
+        # без дублирования префикса ошибки
+        assert inc.last_error == "LLM request rejected: bad key"
         analyses = list(
             (await s.scalars(select(AiAnalysis).where(AiAnalysis.incident_id == inc_id))).all()
         )
@@ -173,6 +176,75 @@ async def test_failure_retry_and_unfinished_agent():
         )
         assert inc.status == "failed"
         assert analyses[-1].ai_status == "failed" and analyses[-1].steps == 1
+
+
+async def test_requeue_failed_llm_recovers_only_llm_errors():
+    _svc1, rejected_id = await _make_incident("rejected")
+    _svc2, unavailable_id = await _make_incident("unavailable")
+    _svc3, other_id = await _make_incident("other failure")
+    async with SessionLocal() as s:
+        await s.execute(
+            update(Incident)
+            .where(Incident.id == rejected_id)
+            .values(
+                status="failed",
+                last_error="LLM request rejected: Error code: 401 - bad key",
+            )
+        )
+        await s.execute(
+            update(Incident)
+            .where(Incident.id == unavailable_id)
+            .values(
+                status="failed",
+                last_error="LLM unavailable: LLM request failed: timeout",
+            )
+        )
+        await s.execute(
+            update(Incident)
+            .where(Incident.id == other_id)
+            .values(status="failed", last_error="agent returned empty report")
+        )
+        s.add(
+            AiAnalysis(
+                incident_id=unavailable_id,
+                ai_status="failed",
+                recommendation="LLM unavailable",
+                error="LLM unavailable",
+            )
+        )
+        await s.commit()
+
+    queue = IncidentQueue()
+    # При восстановлении доступности (без смены настроек) повторяем только
+    # временные ошибки LLM, но не 400/401/403 и не прочие ошибки агента.
+    assert await queue.requeue_failed_llm(include_rejected=False) == 1
+    async with SessionLocal() as s:
+        inc_unavail = await s.get(Incident, unavailable_id)
+        inc_rejected = await s.get(Incident, rejected_id)
+        inc_other = await s.get(Incident, other_id)
+        assert inc_unavail.status == "pending" and inc_unavail.attempts == 0
+        assert inc_rejected.status == "failed"
+        assert inc_other.status == "failed"
+        analyses = list(
+            (
+                await s.scalars(
+                    select(AiAnalysis).where(AiAnalysis.incident_id == unavailable_id)
+                )
+            ).all()
+        )
+        assert analyses == []
+
+    # Перезапуск воркера (смена ключа/провайдера) повторяет и rejected-ошибки.
+    assert await queue.requeue_failed_llm(include_rejected=True) >= 1
+    async with SessionLocal() as s:
+        inc_rejected = await s.get(Incident, rejected_id)
+        assert inc_rejected.status == "pending" and inc_rejected.attempts == 0
+        assert inc_rejected.last_error is None
+        # не оставляем pending-инциденты другим тестам общей тестовой БД
+        await s.execute(
+            update(Incident).where(Incident.status == "pending").values(status="done")
+        )
+        await s.commit()
 
 
 async def test_knowledge_generation_is_opt_in():

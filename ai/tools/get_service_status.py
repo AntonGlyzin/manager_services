@@ -16,6 +16,13 @@ class GetServiceStatusTool(AgentTool):
         "Возвращает статус сервиса и время последнего перезапуска. "
         "Вызывай первым, чтобы понять состояние сервиса."
     )
+    description_en = (
+        "Returns service status and last restart time. "
+        "Call it first to understand the service state."
+    )
+    param_descriptions_en = {
+        "service_name": "Service name, e.g. svc_payments",
+    }
     parameters = {
         "type": "object",
         "properties": {

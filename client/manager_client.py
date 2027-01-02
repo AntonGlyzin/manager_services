@@ -227,6 +227,7 @@ class ManagerClient:
         min_log_level: str = "ERROR",
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
         recent_log_lines: int = 200,
+        log_connection_events: bool = True,
     ) -> None:
         self.service_name = service_name
         self.manager_url = manager_url.rstrip("/")
@@ -234,6 +235,9 @@ class ManagerClient:
         self.timeout = timeout
         self.heartbeat_interval = max(1.0, float(heartbeat_interval))
         self.error_log_interval = max(0.0, float(error_log_interval))
+        # Логировать только переходы состояния связи (первое подключение,
+        # восстановление), а не каждый успешный heartbeat.
+        self.log_connection_events = bool(log_connection_events)
         # По умолчанию пересылаем только ошибки (ERROR/CRITICAL): по ним
         # создаются инциденты, а INFO/WARNING не засоряют сеть и файлы логов.
         self.min_log_level = _normalize_log_level(min_log_level, "ERROR")
@@ -258,6 +262,7 @@ class ManagerClient:
         self._fail_streak = 0
         self._backoff_until = 0.0
         self._error_state: Dict[str, Dict[str, Any]] = {}
+        self._connected = False
         # Для CPU% храним прошлый замер (время, процессорные секунды).
         self._cpu_wall = time.monotonic()
         self._cpu_times = process_cpu_times()
@@ -277,6 +282,7 @@ class ManagerClient:
         min_log_level: Optional[str] = None,
         extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
         recent_log_lines: Optional[int] = None,
+        log_connection_events: Optional[bool] = None,
     ) -> "ManagerClient":
         name = (
             service_name
@@ -296,6 +302,10 @@ class ManagerClient:
                 recent_log_lines = int(os.environ.get("MANAGER_LOG_BUFFER_LINES", "200"))
             except ValueError:
                 recent_log_lines = 200
+        if log_connection_events is None:
+            log_connection_events = os.environ.get(
+                "MANAGER_LOG_CONNECT", "1"
+            ).strip().lower() not in ("0", "false", "no", "off")
         return cls(
             name,
             url,
@@ -305,6 +315,7 @@ class ManagerClient:
             min_log_level=level,
             extra_provider=extra_provider,
             recent_log_lines=recent_log_lines,
+            log_connection_events=log_connection_events,
         )
 
     # --- транспорт ---
@@ -341,24 +352,34 @@ class ManagerClient:
         """
         return self._saved_stderr if self._saved_stderr is not None else sys.stderr
 
+    def _log_event(self, message: str) -> None:
+        """Напечатать событие связи с менеджером в исходный stderr."""
+        if not self.log_connection_events:
+            return
+        try:
+            print(f"[manager_client] {message}", file=self._diag_stream())
+        except Exception:  # noqa: BLE001 — диагностика не должна ломать сервис
+            pass
+
     def _log_failure(self, path: str, detail: str) -> None:
-        """Напечатать ошибку с троттлингом (не чаще ``error_log_interval``)."""
+        """Напечатать ошибку с троттлингом (не чаще ``error_log_interval``).
+
+        Номер попытки и счётчик подавленных повторов в stderr не выводим:
+        диагностика остаётся короткой, а факт «менеджер недоступен» понятен
+        из текста ошибки и периодичности сообщения.
+        """
         now = time.monotonic()
         with self._state_lock:
             state = self._error_state.get(path)
             if state is None:
-                state = {"detail": detail, "at": 0.0, "suppressed": 0}
+                state = {"detail": detail, "at": 0.0}
                 self._error_state[path] = state
             if state["detail"] == detail and now - state["at"] < self.error_log_interval:
-                state["suppressed"] += 1
                 return
-            suppressed = state.get("suppressed", 0)
             state["detail"] = detail
             state["at"] = now
-            state["suppressed"] = 0
-        suffix = f" (повторов подавлено: {suppressed})" if suppressed else ""
         try:
-            print(f"[manager_client] {path}: {detail}{suffix}", file=self._diag_stream())
+            print(f"[manager_client] {path}: {detail}", file=self._diag_stream())
         except Exception:  # noqa: BLE001 — диагностика не должна ломать сервис
             pass
 
@@ -383,8 +404,18 @@ class ManagerClient:
         if ok:
             if affect_backoff:
                 with self._state_lock:
+                    was_connected = self._connected
+                    had_failures = self._fail_streak > 0
+                    self._connected = True
                     self._fail_streak = 0
                     self._backoff_until = 0.0
+                    self._error_state.clear()
+                if not was_connected:
+                    self._log_event(f"подключён к {self.manager_url}")
+                elif had_failures:
+                    self._log_event(
+                        f"подключение восстановлено: {self.manager_url}"
+                    )
             return True, str(detail or "")
         if affect_backoff:
             with self._state_lock:
@@ -719,6 +750,7 @@ def install(
     min_log_level: Optional[str] = None,
     extra_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     recent_log_lines: Optional[int] = None,
+    log_connection_events: Optional[bool] = None,
     forward_stderr: bool = True,
     tee: bool = True,
 ) -> ManagerClient:
@@ -737,6 +769,7 @@ def install(
             min_log_level=min_log_level,
             extra_provider=extra_provider,
             recent_log_lines=recent_log_lines,
+            log_connection_events=log_connection_events,
         )
         key = f"{os.getpid()}|{client.manager_url}|{client.service_name}"
         existing = _installed_clients.get(key)

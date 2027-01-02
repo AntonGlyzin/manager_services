@@ -67,6 +67,9 @@ def test_schema_covers_all_settings_and_derived_sets():
         "INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS",
         "AUTOSTART_WORKER",
         "AUTOSTART_LLM",
+        "AGENT_TOOL_LANGUAGE",
+        "AGENT_SYSTEM_PROMPT",
+        "AGENT_INCIDENT_PROMPT",
         "AUTO_INCIDENT_ENABLED",
         "AUTO_INCIDENT_COOLDOWN",
         "SERVICE_HEALTH_INTERVAL",
@@ -80,6 +83,11 @@ def test_schema_covers_all_settings_and_derived_sets():
         "MANAGER_LOG_BACKUP_COUNT",
         "TELEGRAM_ENABLED",
         "TELEGRAM_CHAT_ID",
+        "TELEGRAM_PARSE_MODE",
+        "TELEGRAM_TEMPLATE_INCIDENT_CREATED",
+        "TELEGRAM_TEMPLATE_INCIDENT_DONE",
+        "TELEGRAM_TEMPLATE_INCIDENT_FAILED",
+        "TELEGRAM_TEMPLATE_SERVICE_STATUS",
         "TELEGRAM_BOT_TOKEN",
         "APP_TOKEN",
         "APP_ALLOWED_HOSTS",
@@ -144,6 +152,9 @@ def test_schema_covers_all_settings_and_derived_sets():
     assert DEFAULTS["LLM_MODELS"] == json.dumps(
         ["opencode-go/deepseek-v4.1-flash"], ensure_ascii=False
     )
+    assert "{tools}" in DEFAULTS["AGENT_SYSTEM_PROMPT"]
+    assert "{id}" in DEFAULTS["AGENT_INCIDENT_PROMPT"]
+    assert "{incident_id}" in DEFAULTS["TELEGRAM_TEMPLATE_INCIDENT_CREATED"]
 
 
 def test_generated_ui_groups_keep_contract():
@@ -173,6 +184,7 @@ def test_generated_ui_groups_keep_contract():
         "LLM_RETRY_BACKOFF", "ALLOW_RESTART", "ALLOW_RESTART_SERVICES",
         "AUTO_REINDEX_AFTER_INCIDENT", "INCIDENT_KNOWLEDGE_DEBOUNCE_SECONDS",
         "AUTOSTART_WORKER", "AUTOSTART_LLM",
+        "AGENT_TOOL_LANGUAGE", "AGENT_SYSTEM_PROMPT", "AGENT_INCIDENT_PROMPT",
     ]
     provider_field = by_title["LLM — провайдер"]["fields"][0]
     assert provider_field["type"] == "select"
@@ -205,6 +217,10 @@ def test_generated_ui_groups_keep_contract():
         ("ALLOW_RESTART", "false", "0"),
         ("LLM_PROVIDER", " LOCAL ", "local"),
         ("RAG_DEVICE", " cpu ", "cpu"),
+        ("PUSH_LOG_MIN_LEVEL", "error", "ERROR"),
+        ("PUSH_LOG_MIN_LEVEL", " DEBUG ", "DEBUG"),
+        ("AGENT_TOOL_LANGUAGE", " EN ", "en"),
+        ("TELEGRAM_PARSE_MODE", "html", "HTML"),
     ],
 )
 def test_coerce_setting_value_ok(key, raw, expected):

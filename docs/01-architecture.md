@@ -48,6 +48,33 @@ LLM-агента. Код наблюдаемых сервисов менять н
 Подробно поля и настройка описаны в
 [04-services-and-logs.md](04-services-and-logs.md#режимы-сервисов).
 
+### Как выбрать режим
+
+- `managed` — консоль владеет жизненным циклом процесса: запускает его при
+  `autostart`/по кнопке, останавливает при своём завершении, а на Windows
+  дочерние процессы привязаны к Job Object с `KILL_ON_JOB_CLOSE` (при аварийном
+  падении менеджера ОС завершит их). Автоперезапуска у managed-сервисов нет:
+  падение фиксируется инцидентом, но процесс не поднимается. Подходит для
+  локальной разработки, демо и сервисов, которыми действительно должен владеть
+  менеджер.
+- `external` — минимум интеграции: нужен только HTTP-эндпоинт health-check
+  (GET, 2xx/3xx; `/health` — лишь пример, подойдёт любой существующий
+  неавторизованный URL, тело ответа не проверяется). Кода менеджера в сервисе
+  нет, но доступен только статус «жив/не жив» — без логов, статистики и
+  диагностического снимка. Если HTTP-эндпоинта нет вовсе (фоновый воркер) —
+  это не `external`, а `push`.
+- `push` — сервис живёт своим оркестратором (systemd, Docker, pm2, отдельная
+  машина); менеджер только принимает heartbeat, логи и диагностику. Требует
+  подключить `manager_client` (или слать HTTP-запросы вручную). При недоступности
+  менеджера сервис продолжает работать, клиент уходит в backoff.
+
+`pm2` — не значение `Service.mode`, а отдельный бэкенд/источник процесса
+(`source: "pm2"`): pm2-процессы, managed-процессы и виртуальные строки
+`external`/`push` показываются в одной таблице процессов без дублей по имени.
+Режимы можно смешивать: один сервис запущен через pm2, другой работает в
+`push`, третий наблюдается как `external`. Если managed-сервис с тем же именем
+уже запущен в pm2, менеджер не создаёт дубль, а статус берёт из pm2.
+
 ## Как всё запускается
 
 1. `python run.py` запускает `uvicorn` с приложением `web.app:app`.
@@ -125,6 +152,69 @@ managed-процесс: start/stop/restart (кнопки ▶/■/↻ на даш
         │
         ▼
 статус сервиса в БД (online/stopped/errored) + запись RestartHistory при рестарте
+```
+
+## Жизненный цикл external-сервиса
+
+```
+Сервис создан/изменён в БД (mode=external, name, health_url)
+        │  процесс не регистрируется в ProcessSupervisor,
+        │  source_path/start_command/autostart очищаются
+        ▼
+ServiceHealthMonitor: GET health_url каждые SERVICE_HEALTH_INTERVAL
+        │  таймаут SERVICE_HEALTH_TIMEOUT; 2xx/3xx = жив
+        │
+        ├─ успех → status=online (при восстановлении — уведомление up)
+        │
+        └─ неудача → счётчик неудач подряд
+                     │  < SERVICE_HEALTH_FAILURES → статус не меняется
+                     ▼
+              SERVICE_HEALTH_FAILURES неудач подряд
+                     │
+                     ▼
+              status=offline → pending-инцидент (AUTO_INCIDENT_ENABLED,
+              cooldown AUTO_INCIDENT_COOLDOWN) + Telegram
+                     │
+                     ▼
+              следующий успешный GET → status=online + уведомление up
+
+start/stop/restart через API/дашборд запрещены (400):
+жизненным циклом процесса управляет внешний оркестратор
+```
+
+## Жизненный цикл push-сервиса
+
+```
+Сервис запущен своим оркестратором + manager_client.auto_install("<name>")
+        │  (или ручные POST /api/heartbeat и /api/services/<name>/logs)
+        ▼
+POST /api/heartbeat (раз в heartbeat_interval, по умолчанию 15 с)
+        │  service_name + pid, threads, cpu, memory_mb, peak_memory_mb,
+        │  uptime_seconds, handles, hostname, python_version, client_version,
+        │  произвольные поля (extra_provider)
+        ▼
+HeartbeatService: last_heartbeat_at, heartbeat_payload, status=online
+        │
+        ├─ POST /api/services/<name>/logs (level, stream, msg)
+        │     │  порог PUSH_LOG_MIN_LEVEL (по умолчанию ERROR)
+        │     ├─ ERROR/CRITICAL → logs/<name>.err.log → LogIncidentWatcher
+        │     │     → pending-инцидент (cooldown) + Telegram
+        │     │     → запрос диагностики → клиент шлёт последние ~200 логов
+        │     │       на /diagnostics → logs/<name>.snapshot.log (TTL 120 с)
+        │     └─ прочие уровни → logs/<name>.out.log (могут отбрасываться)
+        │
+        ▼
+ServiceHealthMonitor проверяет TTL
+        ├─ heartbeat свежий → online
+        └─ нет heartbeat дольше SERVICE_HEARTBEAT_TTL → offline →
+           pending-инцидент + Telegram
+                     │
+                     ▼
+        следующий heartbeat → online + уведомление up
+
+Менеджер недоступен → клиент не роняет сервис: backoff (до 15 с),
+диагностика в исходный stderr с троттлингом;
+start/stop/restart через API/дашборд запрещены (400)
 ```
 
 ## Хранилища и артефакты

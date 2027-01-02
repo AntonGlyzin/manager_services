@@ -250,6 +250,18 @@ AI Worker не запущен или не может опрашивать БД:
   а отправка делает короткую паузу (backoff), при этом диагностика пишется в
   исходный stderr, а не в перехватчик (иначе была рекурсия).
 
+### FastAPI перестал принимать новые подключения (Windows, WinError 64/10054)
+
+Симптом: в `logs/manager.log` появляется `Accept failed on a socket` /
+`WinError 64` или `ConnectionResetError`, после чего старые keep-alive
+соединения ещё работают, но новый браузер/клиент не подключается (порт 8000
+пропадает из `netstat`), хотя процесс `run.py` жив. Причина — поведение
+`ProactorEventLoop`: единичная ошибка `accept` закрывает слушающий сокет.
+В `run.py` для веб-процесса на Windows теперь используется
+`SelectorEventLoop` (`loop="none"` + `WindowsSelectorEventLoopPolicy`), поэтому
+ошибка `accept` не убивает приём соединений. После обновления кода нужно
+перезапустить `run.py` (старый процесс остаётся без слушающего сокета).
+
 ### Ошибка GitHub Pages: `Get Pages site failed` / `Not Found`
 
 - В workflow `pages.yml` для `actions/configure-pages@v5` включён

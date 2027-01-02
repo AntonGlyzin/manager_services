@@ -17,7 +17,7 @@ from db.repositories import ServiceRepository
 from domain.errors import NotFoundError, ValidationError
 from runtime import read_log_tail
 
-CORE_PROCESSES = ("ai_worker", "llama_server")
+CORE_PROCESSES = ("ai_worker", "llama_server", "plugin_worker")
 
 
 class ProcessService:

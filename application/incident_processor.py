@@ -130,7 +130,12 @@ class IncidentProcessor:
                 elif not result.root_cause:
                     error_text = "в отчёте агента не найден ROOT CAUSE"
             except LlmClientError as exc:
-                error_text = f"LLM request rejected: {exc}"
+                text = str(exc)
+                error_text = (
+                    text
+                    if text.startswith("LLM request rejected")
+                    else f"LLM request rejected: {text}"
+                )
                 retryable = False
             except LlmUnavailable as exc:
                 error_text = f"LLM unavailable: {exc}"

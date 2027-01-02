@@ -96,9 +96,9 @@ Push-режим: сервис шлёт статистику. Первый вар
 ### `GET /api/services/{id}/incident-suggestions`
 Подсказки сводок для тестового инцидента:
 ```json
-{"service": "sAuth", "suggestions": [{"title": "ERROR: Can't push backend reply", "summary": "..."}]}
+{"service": "sAuth", "suggestions": [{"key": "gateway_timeout", "title": "Таймаут платёжного шлюза", "summary": "..."}]}
 ```
-Источники: встроенные пресеты для демо-сервисов и шаблоны из
+Источники: базовые сценарии (всегда, с `key` сценария) и шаблоны из
 `knowledge/<service>/*_logs.md` (CRITICAL/ERROR/WARNING/INFO/DEBUG, до 8),
 fallback — общая проверка сервиса.
 
@@ -107,10 +107,21 @@ fallback — общая проверка сервиса.
 ### `GET /api/incidents?status=&limit=50`
 Список инцидентов с анализами. `limit` ограничивается 1..200.
 
+### `GET /api/test-incidents`
+Базовые тестовые сценарии (не зависят от сервисов в БД):
+`{"presets": [{"key", "title", "service", "summary", "log_level", "log_message"}]}`.
+
 ### `POST /api/incidents` → 201
 Тело: `{"service_name": "sAuth", "summary": "текст (мин. 3 символа)"}`.
 Если сервиса нет — 404. Создаёт `incidents.status = "pending"` (очередь AI
 Worker). Ответ: `{"id", "status", "service", "summary"}`.
+
+### `POST /api/incidents/test` → 201
+Тело: `{"preset": "gateway_timeout", "service_name": "sAuth", "summary": "..."}`
+(`service_name` и `summary` необязательны). Находит сервис или создаёт его
+(`mode=push`), дописывает ошибку в `logs/<service>.err.log` (`source:
+test_incident`) и создаёт `pending`-инцидент. Ответ: `{"id", "status",
+"service", "summary", "preset", "log_file"}`. Неизвестный сценарий — 400.
 
 ### `GET /api/incidents/{id}`
 Инцидент + `analyses` (`ai_status`, `root_cause`, `recommendation`,
@@ -161,7 +172,9 @@ llm_check:    {"params": {}}
 }
 ```
 `LLM_EXTERNAL_API_KEY` и `LLM_MODELS` в `settings` не входят (секрет не
-раскрывается; список моделей — отдельным полем).
+раскрывается; список моделей — отдельным полем). В `settings` входят также
+`AGENT_SYSTEM_PROMPT`/`AGENT_INCIDENT_PROMPT` (пустая строка означает промпт по
+умолчанию) и `TELEGRAM_TEMPLATE_*`/`TELEGRAM_PARSE_MODE`.
 
 ### `PUT /api/settings`
 Тело:
@@ -228,8 +241,9 @@ pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-п
 
 ## Инструменты агента
 
-### `GET /api/tools`
-Список инструментов:
+### `GET /api/tools?lang=ru|en`
+Список инструментов с локализованными описаниями (язык из `lang`, иначе из
+cookie `lang`; по умолчанию `ru`):
 ```json
 [{
   "name": "get_recent_logs", "category": "logs",
@@ -238,7 +252,31 @@ pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-п
   "enabled": true
 }]
 ```
-Для `restart_service` поле `enabled` отражает `ALLOW_RESTART`.
+Для `restart_service` поле `enabled` отражает `ALLOW_RESTART`. Агент получает
+описания на языке `AGENT_TOOL_LANGUAGE`, а список реально доступных ему
+инструментов (количество и описания) подставляется в системный промпт из
+настроек.
+
+### `POST /api/tools/{name}/run`
+Ручной запуск инструмента агента (форма на `/tools`). Тело — значения
+параметров по схеме инструмента:
+```json
+{"params": {"service_name": "sAuth", "limit": 20, "min_level": "INFO"}}
+```
+Параметры проверяются и приводятся к типам схемы (строка/целое/число/флаг/
+массив/объект, `enum`, обязательные и неизвестные ключи). Выключенный инструмент
+→ `400`, неизвестный → `404`. Ответ:
+```json
+{
+  "tool": "get_service_status", "ok": true,
+  "output": "{\"service\": \"sAuth\", ...}",
+  "result": {"service": "sAuth", "status": "online"},
+  "duration_ms": 12
+}
+```
+Если инструмент вернул не-JSON — `result: null`, текст в `output`. Ошибка
+выполнения/таймаут `TOOL_CALL_TIMEOUT` — `200` с `{"ok": false, "error": "..."}`.
+Действие пишется в аудит (`tool.run`).
 
 ## Служебное (скрыто из схемы)
 

@@ -27,6 +27,24 @@ def _ts(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat()
 
 
+def test_parse_error_lines_converts_local_offset_to_utc():
+    from application.log_incident_watcher import _parse_error_lines
+
+    records = _parse_error_lines(
+        json.dumps(
+            {
+                "ts": "2027-01-01T14:00:01.500+03:00",
+                "level": "ERROR",
+                "msg": "local offset error",
+            }
+        )
+        + "\n",
+        "svc_local",
+    )
+    assert len(records) == 1
+    assert records[0]["ts"] == datetime(2027, 1, 1, 11, 0, 1, 500000, tzinfo=timezone.utc)
+
+
 def _append(path: Path, records: list[dict]) -> None:
     with path.open("a", encoding="utf-8") as fh:
         for rec in records:

@@ -239,3 +239,45 @@ class IncidentRepository:
             )
         )
         await self.session.commit()
+
+    async def requeue_failed_llm(self, *, include_rejected: bool = True) -> int:
+        """Вернуть в очередь failed-инциденты, упавшие из-за LLM.
+
+        ``LLM unavailable`` (сеть/таймаут/5xx/breaker) можно повторять
+        автоматически при восстановлении LLM. ``LLM request rejected``
+        (400/401/403 — ключ/модель) повторяем только при смене конфигурации
+        (перезапуске воркера), чтобы не долбить API с неверным ключом.
+        """
+        markers = [Incident.last_error.like("LLM unavailable%")]
+        if include_rejected:
+            markers.append(Incident.last_error.like("LLM request rejected%"))
+        ids = list(
+            (
+                await self.session.scalars(
+                    select(Incident.id).where(
+                        Incident.status == "failed",
+                        or_(*markers),
+                    )
+                )
+            ).all()
+        )
+        if not ids:
+            return 0
+        await self.session.execute(
+            delete(AiAnalysis).where(AiAnalysis.incident_id.in_(ids))
+        )
+        result = await self.session.execute(
+            update(Incident)
+            .where(Incident.id.in_(ids), Incident.status == "failed")
+            .values(
+                status="pending",
+                attempts=0,
+                claimed_by=None,
+                claimed_at=None,
+                next_retry_at=None,
+                last_error=None,
+                resolved_at=None,
+            )
+        )
+        await self.session.commit()
+        return int(result.rowcount or 0)

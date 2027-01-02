@@ -16,6 +16,13 @@ class GetRestartHistoryTool(AgentTool):
         "Возвращает историю перезапусков сервиса: когда и по какой причине "
         "его перезапускали."
     )
+    description_en = (
+        "Returns the service restart history: when and why it was restarted."
+    )
+    param_descriptions_en = {
+        "service_name": "Service name, e.g. svc_reports",
+        "limit": "How many recent restarts to return",
+    }
     parameters = {
         "type": "object",
         "properties": {

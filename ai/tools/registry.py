@@ -141,6 +141,8 @@ def build_tools(ctx: ToolContext) -> dict[str, AgentTool]:
     return {cls.name: cls(ctx) for cls in tool_classes()}
 
 
-def describe_tools(ctx: Optional[ToolContext] = None) -> list[dict]:
+def describe_tools(
+    ctx: Optional[ToolContext] = None, lang: Optional[str] = "ru"
+) -> list[dict]:
     """Каталог инструментов для веб-интерфейса (что есть и для чего)."""
-    return [cls.metadata(ctx) for cls in tool_classes()]
+    return [cls.metadata(ctx, lang=lang) for cls in tool_classes()]

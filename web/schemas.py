@@ -39,6 +39,12 @@ class PluginRunRequest(BaseModel):
     params: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ToolRunRequest(BaseModel):
+    """Параметры ручного запуска инструмента агента."""
+
+    params: Dict[str, Any] = Field(default_factory=dict)
+
+
 class SettingsUpdate(BaseModel):
     """Тело запроса сохранения настроек."""
 
@@ -57,3 +63,17 @@ class IncidentCreate(BaseModel):
 
     service_name: str = Field(..., description="Имя сервиса, например svc_payments")
     summary: str = Field(..., min_length=3, description="Текст инцидента")
+
+
+class TestIncidentCreate(BaseModel):
+    """Тело запроса на создание тестового инцидента (сценарий и/или сводка)."""
+
+    preset: Optional[str] = Field(
+        None, description="Ключ базового сценария (gateway_timeout, brute_force, ...)"
+    )
+    service_name: Optional[str] = Field(
+        None, description="Сервис (необязательно; по умолчанию — сервис сценария)"
+    )
+    summary: Optional[str] = Field(
+        None, description="Своя сводка (необязательно; по умолчанию — сводка сценария)"
+    )

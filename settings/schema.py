@@ -20,6 +20,13 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from app_paths import APP_DIR
 from domain.errors import ValidationError
+from .prompt_defaults import DEFAULT_INCIDENT_PROMPT, DEFAULT_SYSTEM_PROMPT
+from .telegram_defaults import (
+    DEFAULT_TG_INCIDENT_CREATED,
+    DEFAULT_TG_INCIDENT_DONE,
+    DEFAULT_TG_INCIDENT_FAILED,
+    DEFAULT_TG_SERVICE_STATUS,
+)
 
 ROOT = APP_DIR
 DEFAULT_EXTERNAL_MODEL = "opencode-go/deepseek-v4.1-flash"
@@ -39,7 +46,7 @@ class SettingSpec:
     """Описание одного параметра настроек."""
 
     key: str
-    type: str  # str | int | float | bool | select
+    type: str  # str | text | int | float | bool | select
     default: str
     group: str
     label: str = ""
@@ -401,7 +408,7 @@ _SPECS: Tuple[SettingSpec, ...] = (
         type="bool",
         default="1",
         group="agent",
-        label="Автозапуск AI Worker вместе с вебом",
+        label="Автозапуск AI Worker и Plugin Worker вместе с вебом",
     ),
     SettingSpec(
         key="AUTOSTART_LLM",
@@ -409,6 +416,45 @@ _SPECS: Tuple[SettingSpec, ...] = (
         default="1",
         group="agent",
         label="Автозапуск локальной LLM (если local)",
+    ),
+    SettingSpec(
+        key="AGENT_TOOL_LANGUAGE",
+        type="select",
+        default="ru",
+        group="agent",
+        label="Язык описаний инструментов для LLM",
+        options=(("ru", "Русский"), ("en", "English")),
+        help=(
+            "Язык описаний и параметров инструментов в запросе к модели и в "
+            "динамическом списке доступных инструментов. Системный промпт "
+            "можно переписать на любом языке отдельно."
+        ),
+    ),
+    SettingSpec(
+        key="AGENT_SYSTEM_PROMPT",
+        type="text",
+        default=DEFAULT_SYSTEM_PROMPT,
+        group="agent",
+        label="Системный промпт агента",
+        help=(
+            "Можно переписать на другом языке без правки кода. Плейсхолдеры: "
+            "{tools} — список доступных инструментов (количество и описания), "
+            "{tool_count} — количество. Если {tools} не указан, список "
+            "добавляется в конец автоматически. Пустое значение — промпт по "
+            "умолчанию."
+        ),
+    ),
+    SettingSpec(
+        key="AGENT_INCIDENT_PROMPT",
+        type="text",
+        default=DEFAULT_INCIDENT_PROMPT,
+        group="agent",
+        label="Промпт сообщения об инциденте",
+        help=(
+            "Пользовательское сообщение, которое агент получает вместе с "
+            "системным промптом. Плейсхолдеры: {id}, {service}, {summary}, "
+            "{created_at}. Можно перевести на другой язык."
+        ),
     ),
     # --- мониторинг сервисов и авто-инциденты ---
     SettingSpec(
@@ -520,6 +566,62 @@ _SPECS: Tuple[SettingSpec, ...] = (
         default="",
         group="telegram",
         label="Chat ID получателя",
+    ),
+    SettingSpec(
+        key="TELEGRAM_PARSE_MODE",
+        type="select",
+        default="plain",
+        group="telegram",
+        label="Формат сообщений Telegram",
+        options=(
+            ("plain", "Обычный текст (plain)"),
+            ("HTML", "HTML-разметка"),
+            ("MarkdownV2", "MarkdownV2"),
+        ),
+        help=(
+            "parse_mode для Telegram Bot API. Для HTML/MarkdownV2 значения "
+            "плейсхолдеров в шаблонах экранируются автоматически."
+        ),
+    ),
+    SettingSpec(
+        key="TELEGRAM_TEMPLATE_INCIDENT_CREATED",
+        type="text",
+        default=DEFAULT_TG_INCIDENT_CREATED,
+        group="telegram",
+        label="Шаблон: инцидент создан",
+        help=(
+            "Плейсхолдеры: {incident_id}, {service_name}, {summary}. "
+            "Можно оформить текст/разметку под свой чат."
+        ),
+    ),
+    SettingSpec(
+        key="TELEGRAM_TEMPLATE_INCIDENT_DONE",
+        type="text",
+        default=DEFAULT_TG_INCIDENT_DONE,
+        group="telegram",
+        label="Шаблон: инцидент разобран",
+        help="Плейсхолдеры: {incident_id}, {service_name}, {icon}, {status}.",
+    ),
+    SettingSpec(
+        key="TELEGRAM_TEMPLATE_INCIDENT_FAILED",
+        type="text",
+        default=DEFAULT_TG_INCIDENT_FAILED,
+        group="telegram",
+        label="Шаблон: инцидент не разобран",
+        help=(
+            "Плейсхолдеры: {incident_id}, {service_name}, {error}, {icon}, "
+            "{status}."
+        ),
+    ),
+    SettingSpec(
+        key="TELEGRAM_TEMPLATE_SERVICE_STATUS",
+        type="text",
+        default=DEFAULT_TG_SERVICE_STATUS,
+        group="telegram",
+        label="Шаблон: смена статуса сервиса",
+        help=(
+            "Плейсхолдеры: {service_name}, {old_status}, {new_status}, {icon}."
+        ),
     ),
     SettingSpec(
         key="TELEGRAM_BOT_TOKEN",
@@ -719,11 +821,14 @@ def coerce_setting_value(spec: SettingSpec, raw: Any) -> str:
     if spec.type == "bool":
         return "1" if is_truthy(raw) else "0"
     if spec.type == "select":
-        value = str(raw).strip().lower()
+        value = str(raw).strip()
         allowed = spec.option_values()
-        if value not in allowed:
-            raise SettingsValidationError(f"{spec.key}: " + " | ".join(allowed))
-        return value
+        # Сравниваем без учёта регистра, но сохраняем каноническое значение
+        # из options (например, PUSH_LOG_MIN_LEVEL хранится в верхнем регистре).
+        for option in allowed:
+            if option.lower() == value.lower():
+                return option
+        raise SettingsValidationError(f"{spec.key}: " + " | ".join(allowed))
     return str(raw).strip() if raw is not None else ""
 
 
@@ -764,6 +869,7 @@ def build_settings_groups(get_value: Callable[[str], Any]) -> List[dict]:
                 "label": spec.label,
                 "type": spec.type,
                 "value": is_truthy(raw) if spec.type == "bool" else raw,
+                "default": spec.default,
             }
             if spec.options:
                 field["options"] = spec.options_payload()

@@ -46,7 +46,11 @@ def _set_sqlite_pragma(dbapi_conn, _record) -> None:
         cur.execute("PRAGMA synchronous=NORMAL")
         cur.execute("PRAGMA foreign_keys=ON")
         try:
-            row = cur.execute("PRAGMA journal_mode").fetchone()
+            # AsyncAdapt-курсор кэширует строки внутри и возвращает fetchone()
+            # синхронно; fetchone() у результата execute() — это корутина
+            # aiosqlite (её нельзя вызывать без await).
+            cur.execute("PRAGMA journal_mode")
+            row = cur.fetchone()
             current_mode = str(row[0]).lower() if row else ""
             if current_mode != "wal":
                 cur.execute("PRAGMA journal_mode=WAL")

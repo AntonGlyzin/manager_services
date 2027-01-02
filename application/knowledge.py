@@ -82,17 +82,26 @@ def knowledge_templates(service_name: str, limit: int = 8) -> List[tuple]:
 
 
 def incident_suggestions(service_name: str) -> List[dict]:
-    """Подсказки для тестового инцидента по конкретному сервису.
+    """Подсказки для тестового инцидента по сервису.
 
-    Сначала берём встроенные пресеты, если имя совпадает с демо-сервисом,
-    затем — шаблоны логов, собранные из кода сервиса в knowledge/<service>/.
+    Базовые сценарии доступны всегда и не зависят от имени сервиса (имя
+    демо-сервиса в сводке заменяется на выбранный сервис); дополнительно —
+    шаблоны логов, собранные из кода сервиса в knowledge/<service>/.
     """
     suggestions: List[dict] = []
     for key, (svc_name, summary) in INCIDENT_PRESETS.items():
-        if svc_name == service_name:
-            suggestions.append(
-                {"title": PRESET_TITLES.get(key, key), "summary": summary}
-            )
+        adapted = (
+            summary.replace(svc_name, service_name)
+            if svc_name and svc_name != service_name
+            else summary
+        )
+        suggestions.append(
+            {
+                "key": key,
+                "title": PRESET_TITLES.get(key, key),
+                "summary": adapted,
+            }
+        )
     for level, message in knowledge_templates(service_name):
         short = message if len(message) <= 90 else message[:89] + "…"
         suggestions.append(

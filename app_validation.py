@@ -14,7 +14,7 @@ from typing import Optional, Set
 SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 # Имена процессов самой веб-консоли — зарезервированы для сервисов из БД.
-RESERVED_SERVICE_NAMES = {"ai_worker", "llama_server"}
+RESERVED_SERVICE_NAMES = {"ai_worker", "llama_server", "plugin_worker"}
 # TestClient использует Host: testserver — разрешаем только в тестовом режиме
 # (APP_ENV=test / APP_TESTING=1), в обычном запуске этот Host запрещён.
 TEST_HOSTS = {"testserver"}

@@ -21,6 +21,14 @@ class RestartServiceTool(AgentTool):
         "Перезапускает сервис. В MVP отключён: ИИ только рекомендует, а не "
         "исполняет. Используй только при явном запросе с подтверждением."
     )
+    description_en = (
+        "Restarts a service. Disabled by default: AI only recommends and does "
+        "not execute actions. Use only on explicit confirmed request."
+    )
+    param_descriptions_en = {
+        "service_name": "Service name",
+        "reason": "Restart reason",
+    }
     parameters = {
         "type": "object",
         "properties": {
