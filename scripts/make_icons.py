@@ -1,4 +1,4 @@
-"""Сгенерировать иконки «MC» (тёмный фон, синие буквы) в assets/ и web/static/.
+"""Сгенерировать иконки «iMS» (тёмный фон, синие буквы) в assets/ и web/static/.
 
 Используем латинские M/C: визуально это те же «МС», но глифы есть в любом
 шрифте — иконка не превращается в «??» на машине без кириллического шрифта.
@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-TEXT = "MC"
+TEXT = "iMS"
 BG = (15, 23, 42, 255)
 FG = (56, 189, 248, 255)
 
@@ -59,7 +59,7 @@ def make_svg() -> str:
         '  <rect width="64" height="64" rx="14" fill="#0f172a"/>\n'
         '  <text x="32" y="43" font-family="Arial, \'Segoe UI\', sans-serif" '
         'font-size="29" font-weight="700"\n'
-        '        fill="#38bdf8" text-anchor="middle">MC</text>\n'
+        '        fill="#38bdf8" text-anchor="middle">iMS</text>\n'
         '</svg>\n'
     )
 

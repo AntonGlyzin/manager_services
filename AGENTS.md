@@ -46,6 +46,9 @@ app_paths.py          # APP_DIR/RESOURCE_DIR (исходники vs PyInstaller)
 client/               # пакет manager-client (wheel): manager_client.py — heartbeat/статистика + логи; pyproject.toml
 app_config.py         # совместимый фасад настроек над settings/ (.env, ensure_env_file)
 app_logging.py        # ротируемое логирование FastAPI/uvicorn в logs/manager.log (run.py и web.app)
+installer/            # установка менеджера как службы ОС: common.py, windows.py (WinSW + sc.exe),
+                      # linux.py (systemd); CLI — `run.py service install|uninstall|start|stop|restart|status`
+                      # (скрипты scripts/install_service.bat|.sh, scripts/uninstall_service.bat|.sh)
 settings/             # единый источник истины настроек
   schema.py           # SettingSpec/группы UI, DEFAULTS, валидация значений и бюджета
   store.py            # атомарная работа с .env/окружением (SettingsStore)

@@ -150,6 +150,11 @@ def _package(make_zip: bool = True) -> Path:
     readme = ROOT / "README.md"
     if readme.is_file():
         shutil.copy2(readme, bundle / readme.name)
+    # Скрипты установки/удаления менеджера как службы Windows — рядом с exe.
+    for name in ("install_service.bat", "uninstall_service.bat"):
+        src = ROOT / "scripts" / name
+        if src.is_file():
+            shutil.copy2(src, bundle / name)
 
     zip_path = ROOT / "dist" / "manager_services-windows.zip"
     if make_zip:

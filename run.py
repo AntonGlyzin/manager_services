@@ -49,6 +49,12 @@ def main() -> int:
 
         return tool_runner_main(sys.argv[2:])
 
+    # Установка/удаление/управление менеджером как службой ОС (Windows/Linux).
+    if len(sys.argv) >= 2 and sys.argv[1] == "service":
+        from installer.cli import main as service_main
+
+        return service_main(sys.argv[2:])
+
     import asyncio
 
     import uvicorn

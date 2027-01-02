@@ -38,6 +38,110 @@ pm2 start ecosystem.config.js
 перезапускать его через `pm2 restart ai_worker`. Основной сценарий — `run.py`,
 скрипты `scripts/` для pm2-стека в репозиторий не входят.
 
+## Менеджер как служба ОС (автозапуск)
+
+Менеджер можно установить службой Windows или systemd-службой Linux — тогда он
+стартует при загрузке/входе без открытой консоли, а управление идёт штатными
+средствами ОС (`services.msc` / `sc.exe` / `systemctl`). Установка, удаление и
+управление доступны через `run.py service <команда>` (или
+`manager_services.exe service <команда>` в собранном комплекте):
+
+| Команда | Что делает |
+|---|---|
+| `install` | идемпотентно установить службу (существующую остановить и переустановить), включить автозагрузку и запустить, проверить `/health` |
+| `uninstall` | остановить и удалить службу; `data/`, `logs/`, `.env`, `knowledge/` не трогаются |
+| `start` / `stop` / `restart` | запустить / остановить / перезапустить службу |
+| `status` | состояние службы + проверка `http://<host>:<port>/health` |
+
+Общие опции: `--name NAME` (по умолчанию `manager_services`), `--host`/`--port`
+(по умолчанию `127.0.0.1:8000`), `--timeout СЕК` (ожидание `/health`, по
+умолчанию 60), для `install` — `--exe PATH` (явный путь к собранному exe) и
+`--dry-run` (только показать конфиг службы, ничего не менять; права
+администратора/root и пароль не нужны).
+
+Если порт отличается от 8000, его нужно передавать и в `status`/`start`/`restart`
+(они проверяют `/health` по этому адресу), например `run.py service status --port 8010`.
+Остановка службы штатная: `run.py` завершает lifespan и
+`process_manager.shutdown()` останавливает управляемые процессы (`ai_worker`,
+`llama_server`, managed-сервисы с `autostart`); push/PID-сервисы, работающие
+вне менеджера, не убиваются.
+
+### Windows (WinSW)
+
+```powershell
+# из репозитория — PowerShell/cmd от имени администратора:
+scripts\install_service.bat
+# из собранного комплекта manager_services-windows — install_service.bat рядом с exe
+# другие команды:
+.venv\Scripts\python.exe run.py service status
+.venv\Scripts\python.exe run.py service restart
+scripts\uninstall_service.bat
+```
+
+- Скрипты и `run.py service install|uninstall|start|stop|restart` сами запрашивают
+  повышение прав через UAC, если консоль запущена без прав администратора:
+  открывается отдельное окно администратора (с запросом пароля учётной записи
+  службы), исходная консоль ждёт завершения и печатает код возврата. Если UAC
+  отклонить — будет ошибка «запрос прав администратора отклонён»; при ошибке в
+  окне администратора оно остаётся открытым до нажатия Enter. `status` и
+  `install --dry-run` работают без повышения прав. Можно запустить и вручную из
+  терминала от имени администратора.
+- Хост службы — [WinSW](https://github.com/winsw/winsw) 2.15.0 (`WinSW.NET462.exe`,
+  нужен .NET Framework 4.6.2+ — есть на Windows 10 1607+/Server 2016+/Windows 11).
+  Бинарник автоматически скачивается в `data/service/manager_services.exe`
+  (SHA-256 проверяется) при первой установке; свой файл можно указать через
+  `--winsw PATH`.
+- По умолчанию служба запускается **от текущей учётной записи Windows**
+  (определяется через `whoami` на конкретной машине); при установке спросит
+  пароль, передаст его SCM и выдаст право «Log on as a service». В XML-конфиге
+  пароль и блок `serviceaccount` после установки удаляются — SCM хранит
+  учётные данные сам. Явно задать аккаунт: `--account "DOMAIN\user"`; без
+  пароля (от SYSTEM): `--account LocalSystem`.
+- Для неинтерактивной установки пароль можно взять из переменной окружения:
+  `install_service.bat --password-env SERVICE_PASSWORD`.
+- Учётная запись `LocalSystem` проще (не нужен пароль), но у неё свой профиль:
+  HF-кэш моделей RAG и `pm2` пользователя не видны, а запускаемые менеджером
+  сервисы будут работать от SYSTEM. Для домашней/рабочей машины разработчика
+  лучше текущая учётная запись.
+- Что создаётся: `data/service/<name>.exe` (WinSW), `data/service/<name>.xml`
+  (конфиг без пароля), логи stdout/stderr WinSW —
+  `logs/service/<name>.out.log`/`.err.log` с ротацией (10 МБ × 5 файлов);
+  основные логи приложения — `logs/manager.log` (ротация `MANAGER_LOG_*`).
+- Конфиг: автозапуск `Automatic`, восстановление при падении
+  `onfailure restart 5 sec`, остановка с `stopparentprocessfirst` (аналог
+  Ctrl+C для graceful shutdown). Опции установки: `--no-start` (не запускать
+  сейчас), `--dry-run`.
+- Из собранного onefile exe (`manager_services.exe service install`) WinSW
+  запускает exe; первичная распаковка PyInstaller не мешает SCM, потому что
+  службой владеет WinSW, а не сам exe.
+
+### Linux (systemd)
+
+```bash
+# из репозитория; скрипт сам вызовет sudo при необходимости:
+bash scripts/install_service.sh
+# либо:
+sudo .venv/bin/python run.py service install
+# управление:
+.venv/bin/python run.py service status
+sudo .venv/bin/python run.py service restart
+bash scripts/uninstall_service.sh
+```
+
+- Создаётся `/etc/systemd/system/<name>.service` (unit `manager_services.service`):
+  `Type=simple`, `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=30`,
+  `KillMode=mixed`, `WantedBy=multi-user.target`. stdout/stderr идут в journald
+  (`journalctl -u manager_services -f`), логи приложения — `logs/manager.log`.
+- Пользователь службы по умолчанию: `SUDO_USER` (если установка через `sudo`)
+  или текущий пользователь; группа — его основная группа. Явно:
+  `--user USER --group GROUP`; путь unit-файлов для нестандартных систем —
+  `--unit-dir DIR`. Установка/удаление/start/stop/restart требуют root
+  (`sudo`), `status` — нет.
+- `install` выполняет `systemctl daemon-reload`, `systemctl enable`,
+  `systemctl start` (или `restart`, если служба уже была активна), затем ждёт
+  `/health`. `uninstall` — `stop`, `disable`, удаление unit-файла и
+  `daemon-reload`.
+
 ## База данных и миграции
 
 SQLite `data/app.db`, SQLAlchemy 2.0 async + aiosqlite, WAL:

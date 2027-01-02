@@ -108,6 +108,7 @@ dev/демо); `external` — только health-check без кода в се�
 | Расширения | `plugins/`, `ai/tools/`, `tools/`, `ai_tools/`, `plugins/` рядом с exe/cwd | автоподключение плагинов и инструментов; встроенные плагины RAG/логов/LLM |
 | Наблюдаемость | `observability/`, `web/metrics.py` | Sentry только при `SENTRY_DSN`; собственные HTTP/бизнес-метрики в формате Prometheus; `/health /ready /stats /metrics` |
 | Упаковка | `Dockerfile`, `docker-compose.yml`, `manager_services.spec`, `client/pyproject.toml`, `scripts/build_exe.py`, `mkdocs.yml`, `scripts/push_docs.py`, `scripts/publish_tools.py` | контейнер, PyInstaller onefile + zip с `docs/`/`knowledge/`/wheel `manager_client`, wheel клиента в GitHub Release, бинарники tools в релизе `tools-v1`, MkDocs-сайт и деплой |
+| Служба ОС | `installer/` (`common.py`, `windows.py`, `linux.py`, `cli.py`), `scripts/install_service.bat|.sh`, `uninstall_service.bat|.sh` | `run.py service install|uninstall|start|stop|restart|status`: Windows — WinSW.NET462 2.15.0 (автоскачивание в `data/service` с проверкой SHA-256, SCM-учётка из `whoami`/`--account` или LocalSystem, пароль не хранится в XML, логи WinSW в `logs/service/`; при нехватке прав — самоповышение через UAC `ShellExecuteExW("runas")` с ожиданием и паузой на ошибке в окне администратора), Linux — systemd unit `/etc/systemd/system/<name>.service` (`User` из `SUDO_USER`/`--user`, journald, `Restart=on-failure`, `KillMode=mixed`); `--dry-run`, ожидание `/health` |
 
 ## 4. Потоки данных
 

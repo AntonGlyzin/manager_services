@@ -104,6 +104,27 @@ Push-клиент для внешних сервисов — отдельный 
 `scripts\build_client.bat` собирает wheel, установка — `pip install
 manager_client-*.whl` в venv сервиса. Подробнее — `docs/04-services-and-logs.md`.
 
+### Установка менеджера как службы ОС
+
+Менеджер можно установить службой Windows (через WinSW) или systemd-службой
+Linux — автозапуск без консоли, управление через `run.py service <install|
+uninstall|start|stop|restart|status>`:
+
+```bat
+scripts\install_service.bat          @rem Windows, из терминала администратора
+scripts\uninstall_service.bat
+```
+
+```bash
+bash scripts/install_service.sh      @rem Linux, сам вызовет sudo
+bash scripts/uninstall_service.sh
+```
+
+По умолчанию служба работает от текущей учётной записи пользователя (на
+Windows — с запросом пароля, на Linux — `SUDO_USER`/текущий пользователь);
+`--account LocalSystem` / `--user USER` и другие опции — в
+`docs/10-operations-and-troubleshooting.md`.
+
 ---
 
 ## Режимы сервисов

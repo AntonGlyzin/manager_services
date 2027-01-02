@@ -12,6 +12,7 @@ data/index/
 # рантайм-данные: БД SQLite и журнал запросов ИИ (создаются при запуске)
 data/app.db*
 data/ai_requests.jsonl
+data/service/
 
 # локальные конфиги ассистента
 .codeassistant/

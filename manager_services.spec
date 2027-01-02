@@ -15,6 +15,7 @@ hiddenimports = (
     + collect_submodules("rag")
     + collect_submodules("ai")
     + collect_submodules("application")
+    + collect_submodules("installer")
 )
 
 datas = [
