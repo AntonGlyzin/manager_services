@@ -52,20 +52,37 @@ FastAPI. Код наблюдаемых сервисов не изменяетс�
 |---|---|---|---|---|
 | `managed` | `ProcessSupervisor` запускает процесс из `source_path` / `start_command`; pm2-процессы тоже видны в общей таблице | `source_path`, `logging_type`, `start_command`, `autostart` | CPU/память/pm2-статистика или статус managed; stdout/stderr → `logs/<name>.out.log`/`.err.log` (JSONL через `sitecustomize`) | `errored`/`offline` → auto-инцидент + Telegram |
 | `external` | Консоль не запускает процесс; `ServiceHealthMonitor` опрашивает `health_url` (GET, 2xx/3xx = жив) | только `health_url` | статус из health-check; URL в таблице процессов | после `SERVICE_HEALTH_FAILURES` неудач → `offline`, инцидент, Telegram |
-| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` через `manager_client.py` | имя; опционально `control_type`+`control_target` | heartbeat-payload (`pid`, `memory_mb`, `cpu`, `threads`, произвольные поля) парсится и показывается в таблице процессов; логи (stderr и существующие logging StreamHandler'ы) принимаются в `logs/`; при `control_type` доступны start/stop/restart по имени службы/процесса | нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram (исключения: `status=stopped` и окно тишины `SERVICE_CONTROL_GRACE` после ручного start/restart) |
+| `push` | Сервис сам вызывает `POST /api/heartbeat` (или `/api/services/<name>/heartbeat`) и `POST /api/services/<name>/logs` через `manager_client.py` | имя; опционально `control_type` (`windows_service|systemd|pm2|pid`, для `pid` также `source_path`/`start_command` для start/restart) и `control_target` | heartbeat-payload (`pid`, `hostname`, `process_start_time`, `executable`, `memory_mb`, `cpu`, `threads`, произвольные поля) парсится и показывается в таблице процессов; логи (stderr и существующие logging StreamHandler'ы) принимаются в `logs/`; при `control_type` доступны start/stop/restart | нет heartbeat дольше `SERVICE_HEARTBEAT_TTL` → `offline`, инцидент, Telegram (исключения: `status=stopped` и окно тишины `SERVICE_CONTROL_GRACE` после ручного start/restart) |
 
 `ServiceCatalog` валидирует режим, URL, `control_type`/`control_target`, для
 не-managed не регистрирует процесс в `ProcessSupervisor` и не хранит путь к
 исходникам/команду/автозапуск. `ProcessService` не разрешает start/stop/restart
 для external/push без управления, но добавляет их виртуальные строки в
 `GET /api/processes` со статистикой. Для push с `control_type` ∈
-`windows_service|systemd|pm2` действие выполняет `runtime/service_control.py`
+`windows_service|systemd|pm2|pid` действие выполняет `runtime/service_control.py`
 (`ServiceController`: `sc.exe start/stop/query` с ожиданием состояния,
 `systemctl`, `Pm2Backend.action`; команды без shell, цель проверяется;
-`ServiceController` работает только локально на машине менеджера). После
-успеха обновляются `services.status`/`last_control_at`, при рестарте —
-`restart_history`; аудит `process.action` с `method`. PID-adopt и удалённое
-управление — следующие этапы.
+`ServiceController` работает только локально на машине менеджера). `pid`-adopt
+берёт `pid`/`hostname`/`process_start_time`/`executable` из heartbeat
+(`manager_client` шлёт время старта и путь к исполняемому файлу), перед
+stop/restart сверяет hostname, время старта (±1 с) и exe локального процесса
+(`query_process_identity`: WinAPI/`/proc`), чтобы не убить чужой PID; если
+heartbeat от старого клиента без полей идентичности и PID уже отсутствует
+локально, stop/start/restart выполняются (устаревший heartbeat), а если PID
+существует — отказ с просьбой обновить `manager-client`; stop —
+завершение процесса (Windows — дерево через taskkill, Unix — SIGTERM/SIGKILL),
+start/restart — только при `source_path`/`start_command` (фоновый запуск без
+окна консоли, `CREATE_NO_WINDOW`, не в Job Object; режим логов
+`PID_LAUNCH_LOG_MODE`: по умолчанию `push_errors` — manager-client шлёт только
+ERROR/CRITICAL в `err.log`, остальное в кольцевом буфере + снимок при
+инциденте, raw в `logs/<name>.stdio.{out,err}.log` (ротация `RotatingTextWriter`
+в `supervisor/stdio_rotate.py` через `SUPERVISOR_STDIO_MODE=raw_rotate`, лимиты
+`PID_STDIO_LOG_MAX_BYTES`/`PID_STDIO_LOG_BACKUP_COUNT`, менеджер handle не
+держит); `all_jsonl` — `PYTHONPATH=supervisor` → sitecustomize пишет JSONL в
+`logs/<name>.{out,err}.log`, `MANAGER_CLIENT_STDIO_SUPERVISED=1` отключает
+повторный перехват stderr). После успеха обновляются
+`services.status`/`last_control_at`, при рестарте — `restart_history`; аудит
+`process.action` с `method`. Удалённое управление пока не поддерживается.
 
 Выбор режима: `managed` — менеджер владеет процессом (на Windows дочерние
 процессы в Job Object с `KILL_ON_JOB_CLOSE`, автоперезапуска нет; подходит для

@@ -66,17 +66,24 @@ OpenAPI: `/openapi.json`.
   "control_target": "sAuthService"
 }
 ```
-`control_type` ∈ `none|windows_service|systemd|pm2`; при типе не `none`
-обязателен `control_target` (имя Windows-службы / systemd unit / процесса pm2,
-до 200 символов, не начинается с `-`). Управление допустимо только для `push`:
-для других режимов `control_type != none` или `control_target` → 400.
+`control_type` ∈ `none|windows_service|systemd|pm2|pid`; для
+`windows_service|systemd|pm2` обязателен `control_target` (имя Windows-службы /
+systemd unit / процесса pm2, до 200 символов, не начинается с `-`). Для
+`control_type="pid"` `control_target` не используется (должен быть пустым):
+PID, hostname, `process_start_time` и `executable` берутся из heartbeat;
+`source_path`/`start_command` для `push+pid` сохраняются и нужны для
+`start`/`restart` (без них доступен только `stop`). Управление допустимо
+только для `push`: для других режимов `control_type != none` или
+`control_target` → 400.
 
 Проверки: имя не пустое и не зарезервировано (`ai_worker`, `llama_server`),
 имя уникально (409), `logging_type` ∈ `LOG_PARSERS` (иначе 400), `mode` ∈
 `managed|external|push`, для `external` обязателен `health_url`. Для
 non-managed поля `source_path`, `start_command`, `autostart` не хранятся
-(очищаются); в `ProcessSupervisor` регистрируются только `managed`. Ответ —
-объект сервиса (включая `control_type`, `control_target`, `last_control_at`).
+(очищаются), кроме `push` с `control_type="pid"`: там `source_path` и
+`start_command` сохраняются для запуска, `autostart` всегда `false`. В
+`ProcessSupervisor` регистрируются только `managed`. Ответ — объект сервиса
+(включая `control_type`, `control_target`, `last_control_at`).
 
 ### `PATCH /api/services/{id}`
 Частичное обновление полей `name`, `source_path`, `logging_type`,
@@ -85,7 +92,9 @@ non-managed поля `source_path`, `start_command`, `autostart` не храня
 managed-процесс и регистрирует новый (если режим `managed`); при изменении
 команды/пути процесс пересоздаётся. При смене режима с `push` на другой
 `control_type`/`control_target` сбрасываются; явный `control_type="none"`
-очищает цель. 404 — нет сервиса; 409 — имя занято; 400 — невалидные поля.
+очищает цель. Переключение `push` с `pid` на `windows_service|systemd|pm2`
+очищает `source_path`/`start_command`; переключение обратно на `pid` позволяет
+задать их заново. 404 — нет сервиса; 409 — имя занято; 400 — невалидные поля.
 
 ### `DELETE /api/services/{id}`
 Останавливает и убирает процесс, удаляет сервис и связанные инциденты, анализы,
@@ -238,21 +247,32 @@ pm2-процессы отдаются из `pm2 jlist` (кэш 2 с); managed-п
 (`source/mode: "push"`, статистика из `heartbeat`: `cpu`, `memory` в байтах,
 `pid`, `uptime_seconds`, `note` с числом потоков и временем heartbeat,
 `heartbeat_at`, `heartbeat`; для настроенного управления — `control_type`,
-`control_target`, `controllable: true`). Для push/external `restarts`/CPU/память
-могут быть `null`, если сервис их не прислал.
+`control_target`, `controllable: true`, включая `control_type: "pid"`). Для
+push/external `restarts`/CPU/память могут быть `null`, если сервис их не прислал.
 
 ### `POST /api/processes/{name}/{action}`
 `action` ∈ `start`, `stop`, `restart`. `name` — `ai_worker`, `llama_server`,
 имя зарегистрированного managed-сервиса или push-сервиса с настроенным
-`control_type`/`control_target` (иначе 404). Для `external` и `push` без
-управления действие запрещено (400). Для controlled push выполняется
+управлением (иначе 404). Для `external` и `push` без управления действие
+запрещено (400). Для controlled push выполняется
 `sc.exe start/stop/query` (Windows-служба), `systemctl start/stop/restart`
-(systemd) или `pm2 start/stop/restart` (цель должна существовать в pm2); ответ
-содержит `ok`, `status` (`online`/`stopped`/`errored`), `method`,
-`control_type`, `control_target`, `error`, `detail`. При успехе обновляются
-`services.status` и `last_control_at`; для `restart` — `last_restart_at` и
-запись в `restart_history` (`reason="web console restart"`). Managed-процессы
-возвращают статус процесса (`status`, `pid`, `ok`, `error` и т.п.).
+(systemd), `pm2 start/stop/restart` (цель должна существовать в pm2) или
+PID adopt (`control_type=pid`): по heartbeat проверяются `hostname`,
+`process_start_time` (±1 с) и `executable`, затем `stop` завершает дерево
+процессов, а `start`/`restart` запускают `source_path`/`start_command` в фоне без окна
+консоли (для Python-команд режим логов задаёт `PID_LAUNCH_LOG_MODE`:
+`push_errors` — только ERROR/CRITICAL в `err.log` + снимок контекста при
+инциденте, `all_jsonl` — все stdout/stderr JSONL через `sitecustomize`; без
+команды запуска — ошибка, кроме `stop`). Если heartbeat от
+старого клиента без полей идентичности: при отсутствующем локально PID
+`stop`/`start`/`restart` выполняются (устаревший heartbeat), при существующем
+PID — ошибка с просьбой обновить `manager-client`. Ответ содержит
+`ok`, `status` (`online`/`stopped`/`errored`), `method`, `control_type`,
+`control_target`, `error`, `detail` (для pid также `pid`). При успехе
+обновляются `services.status` и `last_control_at`; для `restart` —
+`last_restart_at` и запись в `restart_history` (`reason="web console restart"`).
+Managed-процессы возвращают статус процесса (`status`, `pid`, `ok`, `error` и
+т.п.).
 
 ### `GET /api/logs/{name}?lines=120&stream=out`
 Текст хвоста лога (`text/plain`): `lines` 1..500, `stream` ∈ `out`|`err`.

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +22,9 @@ from db.session import SessionLocal, init_db
 from domain.errors import ValidationError
 from runtime.service_control import (
     ServiceController,
+    build_pid_launch,
     normalize_control_type,
+    query_process_identity,
     validate_control_target,
 )
 from settings.schema import DEFAULTS
@@ -80,6 +87,7 @@ class FakeController:
 
     def __init__(self, result=None):
         self.calls: list[tuple] = []
+        self.last_kwargs: dict = {}
         self.result = result or {
             "ok": True,
             "status": "online",
@@ -88,8 +96,9 @@ class FakeController:
             "detail": "",
         }
 
-    def action(self, service_name, control_type, control_target, action):
+    def action(self, service_name, control_type, control_target, action, **kwargs):
         self.calls.append((service_name, control_type, control_target, action))
+        self.last_kwargs = dict(kwargs)
         result = dict(self.result)
         if action == "stop" and result.get("ok"):
             result["status"] = "stopped"
@@ -513,4 +522,460 @@ def test_control_api_and_page(client, monkeypatch):
     html = client.get("/").text
     assert 'id="svc-control-type"' in html
     assert 'id="svc-control-target"' in html
+    assert 'value="pid"' in html
     assert client.delete(f"/api/services/{service_id}").status_code == 200
+
+
+def test_process_identity_helpers_match_between_client_and_server():
+    import manager_client as mc
+
+    pid = os.getpid()
+    info = query_process_identity(pid)
+    assert info["exists"] is True and not info["error"]
+    client_start = mc.process_start_time()
+    assert client_start is not None and info["start_time"] is not None
+    assert abs(client_start - info["start_time"]) <= 1.0
+    client_exe = mc.process_executable()
+    assert client_exe and info["executable"]
+    assert os.path.normcase(os.path.normpath(client_exe)) == os.path.normcase(
+        os.path.normpath(info["executable"])
+    )
+    missing = query_process_identity(99_999_999)
+    assert missing["exists"] is False
+
+
+def test_build_pid_launch_and_pid_controller_stop_restart(tmp_path):
+    launch = build_pid_launch("svc_pid", start_command="python -m app")
+    assert launch["command"] == ["python", "-m", "app"]
+    with pytest.raises(ValueError, match="source_path"):
+        build_pid_launch("svc_pid", "", "")
+    missing = tmp_path / "nope"
+    with pytest.raises(ValueError, match="не найден"):
+        build_pid_launch("svc_pid", str(missing), "")
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    from_dir = build_pid_launch("svc_pid", str(app_dir), "")
+    assert from_dir["command"][-1] == "main.py"
+    assert from_dir["cwd"] == str(app_dir)
+
+    states = {
+        "exists": True,
+        "start_time": 100.0,
+        "executable": r"C:\svc\app.exe",
+        "error": "",
+    }
+    events: list[tuple] = []
+
+    def identity(pid):
+        events.append(("identity", pid))
+        return dict(states)
+
+    def terminate(pid, timeout):
+        events.append(("terminate", pid, timeout))
+        states["exists"] = False
+        return ""
+
+    class FakeProc:
+        pid = 5678
+
+    def popen(cmd, **kwargs):
+        events.append(("popen", cmd, kwargs))
+        return FakeProc()
+
+    controller = ServiceController(
+        identity_fn=identity,
+        terminate_fn=terminate,
+        popen=popen,
+        hostname_fn=lambda: "host1",
+        logs_dir=tmp_path,
+        platform_name="nt",
+        sleep=lambda _: None,
+        settings_store=SimpleNamespace(
+            get=lambda key, default=None: (
+                "all_jsonl" if key == "PID_LAUNCH_LOG_MODE" else default
+            )
+        ),
+    )
+    heartbeat = {
+        "pid": 4321,
+        "hostname": "host1",
+        "process_start_time": 100.0,
+        "executable": r"C:\svc\app.exe",
+    }
+
+    # stop: идентичность совпала → процесс завершён
+    res = controller.action(
+        "svc_pid", "pid", "", "stop", heartbeat=heartbeat
+    )
+    assert res["ok"] is True and res["status"] == "stopped"
+    assert res["pid"] == 4321 and res["method"] == "pid"
+    assert any(e[0] == "terminate" and e[1] == 4321 for e in events)
+
+    # restart: старый процесс завершён, затем запущен новый по launch
+    states.update(
+        {"exists": True, "start_time": 100.0, "executable": r"C:\svc\app.exe"}
+    )
+    (tmp_path / "svc_pid.out.log").write_text("old raw\n", encoding="utf-8")
+    (tmp_path / "svc_pid.err.log").write_text("old raw\n", encoding="utf-8")
+    events.clear()
+    launch = {"command": ["python", "main.py"], "cwd": str(app_dir)}
+    res = controller.action(
+        "svc_pid",
+        "pid",
+        "",
+        "restart",
+        heartbeat=heartbeat,
+        launch=launch,
+    )
+    assert res["ok"] is True and res["status"] == "online"
+    assert res["pid"] == 5678
+    kinds = [e[0] for e in events]
+    assert "terminate" in kinds and "popen" in kinds
+    assert kinds.index("terminate") < kinds.index("popen")
+    popen_event = next(e for e in events if e[0] == "popen")
+    assert popen_event[1] == ["python", "main.py"]
+    assert popen_event[2]["cwd"] == str(app_dir)
+    popen_env = popen_event[2]["env"]
+    assert popen_env["SERVICE_NAME"] == "svc_pid"
+    assert "supervisor" in popen_env["PYTHONPATH"].lower()
+    assert popen_env["PROJECT_ROOT"]
+    assert popen_env["MANAGER_CLIENT_STDIO_SUPERVISED"] == "1"
+    # чистый старт: старые raw-строки не остаются в JSONL-файлах
+    assert (tmp_path / "svc_pid.out.log").read_text(encoding="utf-8") == ""
+    assert (tmp_path / "svc_pid.err.log").read_text(encoding="utf-8") == ""
+
+    # нативный exe: sitecustomize не работает, raw-потоки в отдельные файлы
+    events.clear()
+    res = controller.action(
+        "svc_pid",
+        "pid",
+        "",
+        "start",
+        heartbeat={"pid": 4321, "hostname": "host1", "process_start_time": 100.0, "executable": r"C:\svc\app.exe"},
+        launch={"command": [r"C:\svc\native.exe"], "cwd": str(tmp_path)},
+    )
+    assert res["ok"] is True
+    native_event = next(e for e in events if e[0] == "popen")
+    assert native_event[2]["env"].get("MANAGER_CLIENT_STDIO_SUPERVISED") is None
+    assert (tmp_path / "svc_pid.stdio.out.log").exists()
+    assert (tmp_path / "svc_pid.stdio.err.log").exists()
+
+
+def test_pid_launch_default_errors_mode_uses_push_and_rotating_stdio(tmp_path):
+    seen: dict = {}
+
+    class FakeProc:
+        pid = 777
+
+    def popen(cmd, **kwargs):
+        seen["env"] = kwargs["env"]
+        seen["stdout"] = kwargs["stdout"]
+        seen["stderr"] = kwargs["stderr"]
+        return FakeProc()
+
+    controller = ServiceController(
+        identity_fn=lambda pid: {"exists": False, "start_time": None, "executable": "", "error": ""},
+        terminate_fn=lambda pid, timeout: "",
+        popen=popen,
+        hostname_fn=lambda: "host1",
+        logs_dir=tmp_path,
+        platform_name="nt",
+        sleep=lambda _: None,
+        settings_store=SimpleNamespace(get=lambda key, default=None: default),
+    )
+    res = controller.action(
+        "svc_push",
+        "pid",
+        "",
+        "start",
+        heartbeat={},
+        launch={"command": ["python", "main.py"], "cwd": str(tmp_path)},
+    )
+    assert res["ok"] is True and res["status"] == "online"
+    env = seen["env"]
+    # push_errors: manager-client активен (без supervised-флага), а raw-потоки
+    # пишет sitecustomize в ротируемые файлы; менеджер их не держит открытыми.
+    assert env.get("MANAGER_CLIENT_STDIO_SUPERVISED") is None
+    assert "supervisor" in env.get("PYTHONPATH", "").lower()
+    assert env["SUPERVISOR_STDIO_MODE"] == "raw_rotate"
+    assert env["SUPERVISOR_STDIO_OUT_PATH"].endswith("svc_push.stdio.out.log")
+    assert env["SUPERVISOR_STDIO_ERR_PATH"].endswith("svc_push.stdio.err.log")
+    assert env["SUPERVISOR_STDIO_MAX_BYTES"] == str(5 * 1024 * 1024)
+    assert env["SUPERVISOR_STDIO_BACKUP_COUNT"] == "2"
+    assert seen["stdout"] == subprocess.DEVNULL
+    assert seen["stderr"] == subprocess.DEVNULL
+    assert (tmp_path / "svc_push.stdio.out.log").exists()
+    assert (tmp_path / "svc_push.stdio.err.log").exists()
+
+
+def test_sitecustomize_raw_rotate_limits_stdio_size(tmp_path):
+    from app_paths import SUPERVISOR_DIR
+
+    script = tmp_path / "write_logs.py"
+    script.write_text(
+        "import sys\n"
+        "for i in range(6):\n"
+        "    print('x' * 30)\n"
+        "    sys.stderr.write('e' * 30 + '\\n')\n",
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "svc_rot.stdio.out.log"
+    err_path = tmp_path / "svc_rot.stdio.err.log"
+    env = os.environ.copy()
+    env.update(
+        {
+            "PYTHONPATH": str(SUPERVISOR_DIR),
+            "PROJECT_ROOT": str(tmp_path),
+            "SERVICE_NAME": "svc_rot",
+            "SUPERVISOR_STDIO_MODE": "raw_rotate",
+            "SUPERVISOR_STDIO_OUT_PATH": str(out_path),
+            "SUPERVISOR_STDIO_ERR_PATH": str(err_path),
+            "SUPERVISOR_STDIO_MAX_BYTES": "45",
+            "SUPERVISOR_STDIO_BACKUP_COUNT": "1",
+        }
+    )
+    proc = subprocess.run(
+        [sys.executable, str(script)],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        timeout=15,
+    )
+    assert proc.returncode == 0, proc.stderr
+    for path in (out_path, err_path, Path(f"{out_path}.1"), Path(f"{err_path}.1")):
+        assert path.exists(), path
+    for path in (out_path, err_path, Path(f"{out_path}.1"), Path(f"{err_path}.1")):
+        assert path.stat().st_size <= 45
+
+
+def test_log_ingest_repairs_nul_prefix(tmp_path):
+    from application.log_ingest import LogIngestService
+    from runtime.logs import read_log_tail
+
+    path = tmp_path / "svc_nul.err.log"
+    old = json.dumps(
+        {"ts": "2027-01-02T08:00:00+03:00", "level": "ERROR", "service": "svc_nul", "stream": "stderr", "msg": "old"}
+    )
+    path.write_bytes(b"\x00" * 50 + (old + "\n").encode("utf-8"))
+    assert "\x00" not in read_log_tail(path, 10)
+    store = SettingsStore(
+        lambda: tmp_path / ".env", defaults=DEFAULTS, environ={}
+    )
+    service = LogIngestService(logs_dir=tmp_path, settings_store=store)
+    result = service.append("svc_nul", {"level": "ERROR", "msg": "new"})
+    assert result["ok"] is True
+    data = path.read_bytes()
+    assert b"\x00" not in data
+    lines = [
+        json.loads(line)
+        for line in data.decode("utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [line["msg"] for line in lines] == ["old", "new"]
+
+
+def test_pid_controller_refuses_unsafe_actions(tmp_path):
+    states = {
+        "exists": True,
+        "start_time": 100.0,
+        "executable": r"C:\svc\app.exe",
+        "error": "",
+    }
+    terminated: list[int] = []
+    launched: list[list[str]] = []
+
+    class FakeProc:
+        pid = 900
+
+    controller = ServiceController(
+        identity_fn=lambda pid: dict(states),
+        terminate_fn=lambda pid, timeout: (terminated.append(pid), "")[1],
+        popen=lambda cmd, **kw: (launched.append(list(cmd)), FakeProc())[1],
+        hostname_fn=lambda: "host1",
+        logs_dir=tmp_path,
+        platform_name="nt",
+        sleep=lambda _: None,
+    )
+    base_hb = {
+        "pid": 4321,
+        "hostname": "host1",
+        "process_start_time": 100.0,
+        "executable": r"C:\svc\app.exe",
+    }
+    launch = {"command": ["python", "main.py"], "cwd": str(tmp_path)}
+
+    # другая машина — PID adopt запрещён
+    remote = dict(base_hb, hostname="other-host")
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat=remote)
+    assert res["ok"] is False and "другой машины" in res["error"]
+    assert terminated == []
+
+    # старый клиент без идентичности процесса — отказ
+    old_client = {"pid": 4321, "hostname": "host1"}
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat=old_client)
+    assert res["ok"] is False and "идентичности" in res["error"]
+    assert terminated == []
+
+    # PID переиспользован (другое время старта) — не убиваем
+    states["start_time"] = 200.0
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat=base_hb)
+    assert res["ok"] is False and "не совпадает" in res["error"]
+    assert terminated == []
+
+    # другой исполняемый файл — тоже отказ
+    states["start_time"] = 100.0
+    states["executable"] = r"C:\other\app.exe"
+    res = controller.action("svc_pid", "pid", "", "restart", heartbeat=base_hb, launch=launch)
+    assert res["ok"] is False and "не совпадает" in res["error"]
+    assert terminated == [] and launched == []
+
+    # restart/start без команды запуска — отказ, старый процесс не трогаем
+    states["executable"] = r"C:\svc\app.exe"
+    res = controller.action(
+        "svc_pid",
+        "pid",
+        "",
+        "restart",
+        heartbeat=base_hb,
+        launch=None,
+        launch_error="для start/restart нужен source_path или start_command",
+    )
+    assert res["ok"] is False and "source_path" in res["error"]
+    assert terminated == [] and launched == []
+
+    # процесс уже не запущен — stop идемпотентен
+    states["exists"] = False
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat=base_hb)
+    assert res["ok"] is True and res["status"] == "stopped"
+    assert "уже не запущен" in res["detail"]
+
+    # start без запущенного процесса — запускаем по команде
+    res = controller.action("svc_pid", "pid", "", "start", heartbeat=base_hb, launch=launch)
+    assert res["ok"] is True and res["status"] == "online" and res["pid"] == 900
+    assert launched == [["python", "main.py"]]
+
+    # уже запущенный и совпавший процесс повторно не стартуем
+    states["exists"] = True
+    launched.clear()
+    res = controller.action("svc_pid", "pid", "", "start", heartbeat=base_hb, launch=launch)
+    assert res["ok"] is True and "уже запущен" in res["detail"]
+    assert launched == []
+
+    # остановить без pid в heartbeat нельзя
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat={})
+    assert res["ok"] is False and "нет pid" in res["error"]
+
+    # устаревший heartbeat старого клиента, а PID уже не существует:
+    # stop идемпотентен, start/restart запускают новый процесс
+    states["exists"] = False
+    old_client = {"pid": 4321, "hostname": "host1"}
+    res = controller.action("svc_pid", "pid", "", "stop", heartbeat=old_client)
+    assert res["ok"] is True and res["status"] == "stopped"
+    assert "не найден локально" in res["detail"]
+
+    launched.clear()
+    res = controller.action(
+        "svc_pid", "pid", "", "start", heartbeat=old_client, launch=launch
+    )
+    assert res["ok"] is True and res["status"] == "online" and res["pid"] == 900
+    assert launched == [["python", "main.py"]]
+
+    # если PID старого клиента ещё существует — не убиваем и не дублируем
+    states["exists"] = True
+    launched.clear()
+    res = controller.action(
+        "svc_pid", "pid", "", "restart", heartbeat=old_client, launch=launch
+    )
+    assert res["ok"] is False and "существует локально" in res["error"]
+    assert terminated == [] and launched == []
+
+
+async def test_service_catalog_pid_control_and_launch_fields():
+    await init_db()
+    pm = FakeProcessManager()
+    async with SessionLocal() as session:
+        catalog = ServiceCatalog(session, pm)
+        name = unique_name("pidcat")
+        with pytest.raises(ValidationError, match="control_target"):
+            await catalog.create(
+                name=name, mode="push", control_type="pid", control_target="x"
+            )
+        svc = await catalog.create(
+            name=name,
+            mode="push",
+            control_type="pid",
+            source_path=" C:/svc ",
+            start_command=" python main.py ",
+        )
+        assert svc.control_type == "pid"
+        assert svc.control_target == ""
+        assert svc.source_path == "C:/svc"
+        assert svc.start_command == "python main.py"
+        assert svc.autostart is False
+
+        # переключение на управление по имени очищает команду запуска
+        upd = await catalog.update(
+            svc.id, control_type="windows_service", control_target="Svc"
+        )
+        assert upd.control_type == "windows_service"
+        assert upd.control_target == "Svc"
+        assert upd.source_path == "" and upd.start_command == ""
+
+        # обратно на pid можно задать команду запуска
+        upd2 = await catalog.update(
+            svc.id, control_type="pid", start_command="python app.py"
+        )
+        assert upd2.control_type == "pid" and upd2.control_target == ""
+        assert upd2.start_command == "python app.py"
+        await catalog.delete(svc.id)
+
+
+async def test_process_service_pid_adopt_passes_heartbeat_and_launch(tmp_path):
+    await init_db()
+    pm = FakeProcessManager()
+    controller = FakeController()
+    controller.result = {
+        "ok": True,
+        "status": "online",
+        "method": "pid",
+        "error": "",
+        "detail": "",
+    }
+    async with SessionLocal() as session:
+        catalog = ServiceCatalog(session, pm)
+        svc = await catalog.create(
+            name=unique_name("pushpid"),
+            mode="push",
+            control_type="pid",
+            start_command="python app.py",
+        )
+        svc.heartbeat_payload = json.dumps(
+            {
+                "pid": 4321,
+                "hostname": "host1",
+                "process_start_time": 100.0,
+                "executable": r"C:\svc\app.exe",
+            }
+        )
+        svc.last_heartbeat_at = datetime.now(timezone.utc)
+        await session.commit()
+        service = ProcessService(
+            session, pm, logs_dir=tmp_path, controller=controller
+        )
+        res = await service.perform_action(svc.name, "restart")
+        assert res["ok"] is True and res["status"] == "online"
+        assert controller.calls[-1] == (svc.name, "pid", "", "restart")
+        assert controller.last_kwargs["heartbeat"]["pid"] == 4321
+        assert controller.last_kwargs["launch"]["command"] == ["python", "app.py"]
+        assert controller.last_kwargs["launch_error"] == ""
+        await session.refresh(svc)
+        assert svc.status == "online" and svc.last_control_at is not None
+
+        data = await service.list_processes()
+        row = next(p for p in data["processes"] if p["name"] == svc.name)
+        assert row["controllable"] is True
+        assert row["control_type"] == "pid"
+        assert row["control_target"] == ""
+        assert "control: pid" in row["note"]
+        await catalog.delete(svc.id)

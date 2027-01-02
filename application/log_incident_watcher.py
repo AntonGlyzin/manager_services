@@ -64,7 +64,7 @@ def _parse_error_lines(data: str, service_name: str) -> List[dict]:
     """Разобрать JSONL-строки err.log и оставить только ERROR/CRITICAL."""
     records: List[dict] = []
     for raw in data.splitlines():
-        line = raw.strip()
+        line = raw.replace("\x00", "").strip()
         if not line:
             continue
         rec = None

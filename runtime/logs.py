@@ -14,6 +14,6 @@ def read_log_tail(path: Path, lines: int = 80) -> str:
             return ""
         with path.open("r", encoding="utf-8", errors="replace") as fh:
             tail: Deque[str] = deque(fh, maxlen=max(1, min(int(lines), 1000)))
-        return "".join(tail)
+        return "".join(tail).replace("\x00", "")
     except OSError:
         return ""

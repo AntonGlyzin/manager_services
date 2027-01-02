@@ -16,7 +16,11 @@ from audit_log import log_audit
 from db.repositories import ServiceRepository
 from domain.errors import NotFoundError, ValidationError
 from runtime import read_log_tail
-from runtime.service_control import get_service_controller, normalize_control_type
+from runtime.service_control import (
+    build_pid_launch,
+    get_service_controller,
+    normalize_control_type,
+)
 
 CORE_PROCESSES = ("ai_worker", "llama_server", "plugin_worker")
 
@@ -105,8 +109,9 @@ class ProcessService:
         threads = payload.get("threads")
         control_type = normalize_control_type(svc.control_type or "none")
         control_target = (svc.control_target or "").strip() if mode == "push" else ""
-        controllable = (
-            mode == "push" and control_type != "none" and bool(control_target)
+        controllable = mode == "push" and (
+            control_type == "pid"
+            or (control_type != "none" and bool(control_target))
         )
         note_parts = []
         if mode == "push":
@@ -120,7 +125,11 @@ class ProcessService:
             if svc.last_heartbeat_at:
                 note_parts.append(f"heartbeat: {svc.last_heartbeat_at}")
             if controllable:
-                note_parts.append(f"control: {control_type} {control_target}")
+                note_parts.append(
+                    "control: pid"
+                    if control_type == "pid"
+                    else f"control: {control_type} {control_target}"
+                )
         elif mode == "external" and svc.health_url:
             note_parts.append(svc.health_url)
         return {
@@ -188,21 +197,53 @@ class ProcessService:
 
     @staticmethod
     def _is_controlled_push(svc) -> bool:
-        """Настроено ли управление push-сервисом по имени службы/процесса."""
+        """Настроено ли управление push-сервисом (по имени или PID adopt)."""
         if (svc.mode or "").strip().lower() != "push":
             return False
         control_type = normalize_control_type(svc.control_type or "none")
-        return control_type != "none" and bool((svc.control_target or "").strip())
+        if control_type == "none":
+            return False
+        if control_type == "pid":
+            return True
+        return bool((svc.control_target or "").strip())
+
+    @staticmethod
+    def _heartbeat_payload(svc) -> dict:
+        """Распарсить сохранённый heartbeat push-сервиса (dict или {})."""
+        raw = getattr(svc, "heartbeat_payload", None)
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     async def _perform_control_action(self, svc, action: str) -> dict:
         """Действие start/stop/restart для push-сервиса через бэкенд управления."""
         controller = self._controller or get_service_controller()
+        control_type = normalize_control_type(svc.control_type or "none")
+        heartbeat = self._heartbeat_payload(svc)
+        launch = None
+        launch_error = ""
+        if control_type == "pid" and action in ("start", "restart"):
+            try:
+                launch = build_pid_launch(
+                    svc.name,
+                    svc.source_path or "",
+                    svc.start_command or "",
+                )
+            except ValueError as exc:
+                launch_error = str(exc)
         result = await asyncio.to_thread(
             controller.action,
             svc.name,
             svc.control_type or "none",
             svc.control_target or "",
             action,
+            heartbeat=heartbeat,
+            launch=launch,
+            launch_error=launch_error,
         )
         self._audit(
             "process.action",

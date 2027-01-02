@@ -67,9 +67,11 @@ LLM-агента. Код наблюдаемых сервисов менять н
   машина); менеджер принимает heartbeat, логи и диагностику. Требует
   подключить `manager_client` (или слать HTTP-запросы вручную). При недоступности
   менеджера сервис продолжает работать, клиент уходит в backoff. Если сервис —
-  служба Windows, unit systemd или процесс pm2 на машине менеджера, можно
-  задать `control_type`/`control_target`, и консоль сможет выполнять
-  start/stop/restart по имени службы (`sc.exe` / `systemctl` / `pm2`).
+  служба Windows, unit systemd, процесс pm2 или обычный локальный процесс на
+  машине менеджера, можно задать управление (`control_type`/`control_target`
+  для `sc.exe` / `systemctl` / `pm2`, либо `control_type=pid` — adopt по PID из
+  heartbeat с проверкой идентичности процесса), и консоль сможет выполнять
+  start/stop/restart.
 
 `pm2` — не значение `Service.mode`, а отдельный бэкенд/источник процесса
 (`source: "pm2"`): pm2-процессы, managed-процессы и виртуальные строки
@@ -217,8 +219,10 @@ ServiceHealthMonitor проверяет TTL
                      ▼
         следующий heartbeat → online + уведомление up
 
-Опциональное управление (control_type: windows_service | systemd | pm2):
+Опциональное управление (control_type: windows_service | systemd | pm2 | pid):
         действие ▶/■/↻ → sc.exe / systemctl / pm2 по control_target
+        или pid-adopt: проверка hostname, start_time и executable из heartbeat
+        → stop/restart/start; запуск по source_path/start_command (detached)
         → обновление services.status, last_control_at, аудит process.action
 
 Менеджер недоступен → клиент не роняет сервис: backoff (до 15 с),

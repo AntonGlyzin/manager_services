@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.1"
 
 import ctypes
 import json
@@ -131,6 +131,109 @@ def process_memory_stats() -> Tuple[float, float]:
 def process_memory_mb() -> float:
     """Текущая память процесса в МБ (совместимый враппер process_memory_stats)."""
     return process_memory_stats()[0]
+
+
+def process_start_time() -> Optional[float]:
+    """Время старта процесса (Unix-секунды) или None, если недоступно.
+
+    Используется менеджером для безопасного PID adopt: при переиспользовании
+    PID время старта и исполняемый файл не совпадут с данными heartbeat.
+    """
+    try:
+        if os.name == "nt":
+            from ctypes import wintypes
+
+            class _FILETIME(ctypes.Structure):
+                _fields_ = [
+                    ("dwLowDateTime", ctypes.c_uint32),
+                    ("dwHighDateTime", ctypes.c_uint32),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.GetProcessTimes.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+                ctypes.POINTER(_FILETIME),
+            ]
+            kernel32.GetProcessTimes.restype = wintypes.BOOL
+            creation = _FILETIME()
+            exit_time = _FILETIME()
+            kernel = _FILETIME()
+            user = _FILETIME()
+            if not kernel32.GetProcessTimes(
+                kernel32.GetCurrentProcess(),
+                ctypes.byref(creation),
+                ctypes.byref(exit_time),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            ):
+                return None
+            ticks = (int(creation.dwHighDateTime) << 32) | int(
+                creation.dwLowDateTime
+            )
+            return ticks / 10_000_000.0 - 11644473600.0
+        btime = None
+        with open("/proc/stat", "r", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    btime = int(line.split()[1])
+                    break
+        if btime is None:
+            return None
+        with open(
+            f"/proc/{os.getpid()}/stat", "r", encoding="ascii", errors="replace"
+        ) as fh:
+            raw = fh.read()
+        after_comm = raw.rsplit(")", 1)[1].split()
+        start_ticks = int(after_comm[19])  # поле 22 (starttime)
+        clk = float(os.sysconf("SC_CLK_TCK"))
+        return float(btime) + start_ticks / clk
+    except Exception:  # noqa: BLE001 — идентичность не должна ломать heartbeat
+        return None
+
+
+def process_executable() -> str:
+    """Путь к исполняемому файлу текущего процесса (или пустая строка)."""
+    try:
+        if os.name == "nt":
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [
+                wintypes.DWORD,
+                wintypes.BOOL,
+                wintypes.DWORD,
+            ]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(0x1000, False, os.getpid())
+            if not handle:
+                return sys.executable or ""
+            try:
+                size = wintypes.DWORD(32768)
+                buffer = ctypes.create_unicode_buffer(size.value)
+                if kernel32.QueryFullProcessImageNameW(
+                    handle, 0, buffer, ctypes.byref(size)
+                ):
+                    return buffer.value
+            finally:
+                kernel32.CloseHandle(handle)
+        else:
+            return os.readlink(f"/proc/{os.getpid()}/exe")
+    except Exception:  # noqa: BLE001
+        pass
+    return sys.executable or ""
 
 
 def process_uptime_seconds() -> float:
@@ -514,6 +617,12 @@ class ManagerClient:
             "uptime_seconds": process_uptime_seconds(),
             "pid": os.getpid(),
         }
+        start_time = process_start_time()
+        if start_time is not None:
+            payload["process_start_time"] = start_time
+        executable = process_executable()
+        if executable:
+            payload["executable"] = executable
         handles = process_handle_count()
         if handles is not None:
             payload["handles"] = handles
@@ -621,6 +730,16 @@ class ManagerClient:
         созданные до ``start()``, продолжали бы писать мимо менеджера.
         """
         if self._saved_stderr is not None:
+            return
+        # Локальный запуск менеджером (PID adopt): stdout/stderr уже обёрнуты
+        # supervisor/sitecustomize и пишут JSONL в logs/ напрямую. Повторный
+        # перехват дал бы дубли ошибок (файл + HTTP push).
+        if os.environ.get("MANAGER_CLIENT_STDIO_SUPERVISED", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
             return
         original = sys.stderr
         self._saved_stderr = original
@@ -829,8 +948,10 @@ __all__ = [
     "ManagerClient",
     "auto_install",
     "install",
+    "process_executable",
     "process_handle_count",
     "process_memory_mb",
     "process_memory_stats",
+    "process_start_time",
     "process_uptime_seconds",
 ]

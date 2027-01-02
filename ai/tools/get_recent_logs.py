@@ -43,7 +43,7 @@ def _read_logs(logs_dir: Path, service_name: str, limit: int, min_level: str) ->
             continue
         for line in lines:
             try:
-                rec = json.loads(line)
+                rec = json.loads(line.replace("\x00", ""))
             except json.JSONDecodeError:
                 continue
             lvl = str(rec.get("level", "INFO")).upper()

@@ -214,6 +214,42 @@ def _excepthook(exc_type, exc, tb) -> None:
         sys.__excepthook__(exc_type, exc, tb)
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _install_raw_rotate(service: str) -> bool:
+    """Режим raw_rotate: обычный текст в ротируемые stdio.*.log файлы.
+
+    Нужен для локального PID-запуска push-сервиса в режиме ``push_errors``:
+    stdout/stderr пишутся в ограниченные по размеру raw-логи, а логику
+    ERROR/снимков контекста ведёт ``manager_client`` (он перехватывает
+    stderr поверх этого писателя).
+    """
+    out_path = os.environ.get("SUPERVISOR_STDIO_OUT_PATH")
+    err_path = os.environ.get("SUPERVISOR_STDIO_ERR_PATH")
+    if not out_path or not err_path:
+        return False
+    try:
+        from stdio_rotate import RotatingTextWriter
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        max_bytes = _env_int("SUPERVISOR_STDIO_MAX_BYTES", 5 * 1024 * 1024)
+        backups = _env_int("SUPERVISOR_STDIO_BACKUP_COUNT", 2)
+        sys.stdout = RotatingTextWriter(out_path, max_bytes, backups)
+        sys.stderr = RotatingTextWriter(err_path, max_bytes, backups)
+        atexit.register(sys.stdout.flush)
+        atexit.register(sys.stderr.flush)
+        _install_faulthandler()
+        return True
+    except Exception:  # noqa: BLE001 — слой супервизора не должен ломать сервис
+        return False
+
+
 def _install() -> None:
     global _INSTALLED
     if _INSTALLED:
@@ -222,6 +258,11 @@ def _install() -> None:
 
     service = _service_name()
     os.environ.setdefault("SERVICE_NAME", service)
+
+    if os.environ.get("SUPERVISOR_STDIO_MODE", "").strip().lower() == "raw_rotate":
+        if _install_raw_rotate(service):
+            sys.excepthook = _excepthook
+            return
 
     real_out = sys.__stdout__ or sys.stdout
     real_err = sys.__stderr__ or sys.stderr

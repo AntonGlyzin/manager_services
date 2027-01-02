@@ -8,7 +8,7 @@ Python (3.9+), без зависимостей.
 ## Установка
 
 ```bat
-pip install manager_client-0.1.0-py3-none-any.whl
+pip install manager_client-0.2.1-py3-none-any.whl
 ```
 
 Wheel собирается в CI и прикладывается к GitHub Releases рядом с
@@ -65,6 +65,9 @@ client = install("sAuth")`.
 
 - `pid`, `threads`, `cpu` (% с прошлого замера, 100% = одно ядро),
   `memory_mb` (текущая), `peak_memory_mb`, `uptime_seconds` (от импорта клиента),
+  `process_start_time` (время старта процесса, Unix-секунды) и `executable`
+  (путь к исполняемому файлу) — нужны менеджеру для безопасного PID adopt
+  (сверка перед остановкой, чтобы не убить процесс при переиспользовании PID);
   `handles` (Windows handles / Unix fd, если удалось получить);
 - `hostname`, `python_version`, `client_version`;
 - произвольные поля сервиса через `extra_provider` — функция без аргументов,
@@ -122,4 +125,8 @@ payload оставался компактным (менеджер хранит J
 - `MANAGER_LOG_CONNECT` — логировать переходы состояния связи с менеджером
   (первое подключение / восстановление, по умолчанию `1`; `0` — отключить);
 - `MANAGER_CLIENT_DISABLED=1` / `MANAGER_CLIENT_ENABLED=0` — отключить
-  `auto_install` (например, для management-команд).
+  `auto_install` (например, для management-команд);
+- `MANAGER_CLIENT_STDIO_SUPERVISED=1` — служебный флаг менеджера при локальном
+  запуске PID adopt: stdout/stderr уже обёрнуты `supervisor/sitecustomize.py`
+  и пишут JSONL в `logs/` напрямую, поэтому клиент не перехватывает stderr и
+  не дублирует логи через HTTP.

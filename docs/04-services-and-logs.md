@@ -8,15 +8,15 @@
 | `name` | str(64) unique | Имя сервиса (вводит пользователь; не `ai_worker`/`llama_server`) |
 | `status` | str(32) | Статус из БД: `unknown`, `online`, `stopped`, `errored` |
 | `last_restart_at` | datetime? | Время последнего перезапуска |
-| `source_path` | text? | Путь к файлу или каталогу исходников **строкой** (только для `managed`) |
+| `source_path` | text? | Путь к файлу или каталогу исходников **строкой** (для `managed`, а также `push`+`pid` для start/restart) |
 | `logging_type` | str(32) | Тип логирования: `python_logging`, `sitecustomize`, `custom` (для `managed`) |
-| `start_command` | text? | Команда запуска процесса (необязательно, только для `managed`) |
+| `start_command` | text? | Команда запуска процесса (необязательно; для `managed`, а также `push`+`pid` для start/restart) |
 | `autostart` | bool | Запускать вместе с веб-приложением (только для `managed`) |
 | `mode` | str(16) | Режим: `managed`, `external`, `push` (по умолчанию `managed`) |
 | `health_url` | text? | URL health-check для `external` (GET, 2xx/3xx = жив) |
 | `last_heartbeat_at` | datetime? | Время последнего heartbeat `push`-сервиса |
 | `heartbeat_payload` | text? | JSON со статистикой, присланной `push`-сервисом |
-| `control_type` | str(32) | Управление push-сервисом: `none`, `windows_service`, `systemd`, `pm2` |
+| `control_type` | str(32) | Управление push-сервисом: `none`, `windows_service`, `systemd`, `pm2`, `pid` |
 | `control_target` | text? | Имя Windows-службы / systemd unit / процесса pm2 |
 | `last_control_at` | datetime? | Время последнего ручного управления (окно тишины heartbeat-монитора) |
 
@@ -99,17 +99,20 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 ### `push` — сервис сам шлёт heartbeat и логи
 
-Поля формы: **имя сервиса** и (опционально) блок **«Управление по имени»**:
-`control_type` (`none` / `windows_service` / `systemd` / `pm2`) и
-`control_target` (имя службы/unit/pm2-процесса). URL, путь к исходникам,
-команда запуска и автозапуск не нужны; `health_url` для `push` запрещён — 400.
+Поля формы: **имя сервиса** и (опционально) блок **«Управление»**:
+`control_type` (`none` / `windows_service` / `systemd` / `pm2` / `pid`) и
+`control_target` (имя службы/unit/pm2-процесса; для `pid` не используется).
+Для `control_type=pid` дополнительно можно задать **путь к исходникам** и
+**команду запуска** (они нужны для `start`/`restart`; без них доступен только
+`stop`). URL и автозапуск для `push` не нужны; `health_url` запрещён — 400.
 
 - Сервис отправляет `POST /api/heartbeat` (тело: `service_name` + статистика:
   `pid`, `threads`, `cpu`, `memory_mb`, `peak_memory_mb`, `uptime_seconds`,
-  `handles`, `hostname`, `python_version`, `client_version`, произвольные поля
-  вроде `queue`/`rps`; клиент может отдавать доп. метрики через
-  `extra_provider`) или `POST /api/services/<name>/heartbeat`. Менеджер сохраняет
-  `last_heartbeat_at`, `heartbeat_payload` и ставит статус `online`.
+  `process_start_time`, `executable`, `handles`, `hostname`, `python_version`,
+  `client_version`, произвольные поля вроде `queue`/`rps`; клиент может отдавать
+  доп. метрики через `extra_provider`) или `POST /api/services/<name>/heartbeat`.
+  Менеджер сохраняет `last_heartbeat_at`, `heartbeat_payload` и ставит статус
+  `online`.
 - Логи отправляются на `POST /api/services/<name>/logs` (`level`, `stream`,
   `msg`): ERROR/CRITICAL попадают в `logs/<name>.err.log`, WARNING/INFO/DEBUG —
   в `logs/<name>.out.log`. По умолчанию принимаются только ERROR/CRITICAL
@@ -124,19 +127,20 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
   `logs/<name>.snapshot.log`; `get_recent_logs` читает его вместе с out/err,
   сортирует и убирает дубли. Запрос живёт 120 секунд; если сервис недоступен,
   используются уже присланные логи.
-- Консоль сама процесс не запускает; в таблице процессов показывается виртуальная
-  строка `push` со статистикой из последнего heartbeat (CPU, память, PID,
-  потоки, время heartbeat).
+- Консоль сама процесс не запускает (если не настроено управление); в таблице
+  процессов показывается виртуальная строка `push` со статистикой из последнего
+  heartbeat (CPU, память, PID, потоки, время heartbeat).
 - Если heartbeat не приходил дольше `SERVICE_HEARTBEAT_TTL` (по умолчанию 60 с),
   `ServiceHealthMonitor` переводит сервис в `offline`, создаёт pending-инцидент
   и уведомляет Telegram.
-- **Управление по имени службы/процесса** (опционально): для push-сервиса можно
-  задать `control_type` и `control_target` на машине менеджера —
+- **Управление сервисом** (опционально): для push-сервиса на машине менеджера
+  можно задать `control_type`/`control_target` —
   `windows_service` (`sc.exe stop/start/query <имя>`), `systemd`
-  (`systemctl start/stop/restart <unit>`) или `pm2`
-  (`pm2 start/stop/restart <имя>`). Тогда кнопки ▶/■/↻ и
-  `POST /api/processes/{name}/{action}` для push-сервиса разрешены; без
-  `control_type=none` (по умолчанию) действия по-прежнему запрещены (400).
+  (`systemctl start/stop/restart <unit>`), `pm2`
+  (`pm2 start/stop/restart <имя>`) или `pid` (adopt локального процесса по PID
+  из heartbeat). Тогда кнопки ▶/■/↻ и `POST /api/processes/{name}/{action}` для
+  push-сервиса разрешены; при `control_type=none` (по умолчанию) действия
+  по-прежнему запрещены (400).
   - Команды выполняются локально на машине менеджера, без shell-склейки;
     цель проверяется (не пустая, ≤ 200 символов, без управляющих символов и не
     начинается с `-`). Для Windows-служб нужны права на управление службой
@@ -154,8 +158,46 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
     переводит push-сервис в `offline` и не создаёт инцидент по TTL heartbeat —
     сервису даётся время подняться и прислать первый heartbeat. После окна
     тишины при отсутствии heartbeat срабатывает обычная логика offline/инцидента.
-  - Удалённые хосты и adopt по PID в этом этапе не поддерживаются: управление
-    работает только для службы/процесса на машине менеджера, известного по имени.
+  - **`pid` (adopt по PID):** менеджер берёт `pid`, `hostname`,
+    `process_start_time` и `executable` из последнего heartbeat. Перед
+    `stop`/`restart` проверяется: heartbeat с той же машины (`hostname`
+    совпадает с машиной менеджера), локальный процесс с таким PID существует,
+    время его старта (±1 с) и исполняемый файл совпадают с heartbeat. При
+    несовпадении (PID переиспользован, процесс другой) действие отменяется.
+    Нужен обновлённый `manager-client` 0.2.0+ (старый не присылает
+    `process_start_time` и `executable`). Если heartbeat от старого клиента без
+    идентичности, но указанного PID уже нет локально (устаревший heartbeat),
+    `stop` считается выполненным, а `start`/`restart` запускают новый процесс;
+    если PID существует — действие отменяется с просьбой обновить клиент.
+    `stop` завершает дерево
+    процессов (Windows — дерево через `taskkill /T /F`; Unix — SIGTERM → SIGKILL
+    основному PID). `start` и `restart` запускают процесс по
+    `source_path`/`start_command` (каталог с
+    `main.py`/`app.py`/`__main__.py`/`run.py`, `.py`-файл или exe) в фоне без
+    окна консоли; процесс не привязан к Job Object и переживает перезапуск
+    менеджера. Для Python-команд режим логирования задаёт настройка
+    `PID_LAUNCH_LOG_MODE`:
+    - `push_errors` (по умолчанию) — `manager-client` перехватывает
+      stderr/logging, в `logs/<name>.err.log` по HTTP уходят только
+      ERROR/CRITICAL (по ним `LogIncidentWatcher` создаёт инцидент), а
+      INFO/WARNING/DEBUG остаются в кольцевом буфере клиента и приходят снимком
+      `logs/<name>.snapshot.log` по запросу менеджера при ошибке/инциденте
+      (контекст перед ошибкой для AI); сырые stdout/stderr — в
+      `logs/<name>.stdio.out.log`/`.stdio.err.log`. Эти raw-файлы ротируются
+      внутри процесса через `sitecustomize` (`SUPERVISOR_STDIO_MODE=raw_rotate`):
+      размер ограничен `PID_STDIO_LOG_MAX_BYTES` (по умолчанию 5 МБ),
+      хранится `PID_STDIO_LOG_BACKUP_COUNT` архивов (`.1…N`, по умолчанию 2;
+      0 — только текущий файл); менеджер не держит их открытыми, поэтому
+      процесс переживает перезапуск менеджера;
+    - `all_jsonl` — через `PYTHONPATH` внедряется
+      `supervisor/sitecustomize.py`: все stdout/stderr пишутся JSONL в
+      `logs/<name>.out.log`/`.err.log` (файлы очищаются при старте), а
+      `manager-client` получает `MANAGER_CLIENT_STDIO_SUPERVISED=1` и не
+      перехватывает stderr повторно, чтобы не дублировать ошибки через HTTP.
+    Для нативных exe (без Python) raw-потоки всегда пишутся отдельно —
+    `logs/<name>.stdio.out.log`/`.stdio.err.log`. Без команды запуска доступен
+    только `stop`. Удалённые хосты не поддерживаются: PID adopt работает только
+    для процесса на машине менеджера.
 - Старт/стоп/рестарт для `push` без настроенного управления через API запрещены
   (400).
 
@@ -230,7 +272,7 @@ curl.exe -X POST http://127.0.0.1:8000/api/services `
 
 Общие настройки мониторинга режимов (`/settings` или `.env`):
 `SERVICE_HEALTH_INTERVAL`, `SERVICE_HEALTH_TIMEOUT`, `SERVICE_HEALTH_FAILURES`,
-`SERVICE_HEARTBEAT_TTL`, `SERVICE_CONTROL_GRACE`, `PUSH_LOG_MIN_LEVEL`, `AUTO_INCIDENT_ENABLED`,
+`SERVICE_HEARTBEAT_TTL`, `SERVICE_CONTROL_GRACE`, `PID_LAUNCH_LOG_MODE`, `PID_STDIO_LOG_MAX_BYTES`, `PID_STDIO_LOG_BACKUP_COUNT`, `PUSH_LOG_MIN_LEVEL`, `AUTO_INCIDENT_ENABLED`,
 `AUTO_INCIDENT_COOLDOWN`, `TELEGRAM_ENABLED`/`TELEGRAM_CHAT_ID`/`TELEGRAM_BOT_TOKEN`.
 
 ## Запуск и остановка managed-процесса сервиса

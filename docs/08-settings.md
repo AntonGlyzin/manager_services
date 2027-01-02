@@ -120,6 +120,9 @@ RAG_KNOWLEDGE_DIR, RAG_INDEX_DIR)` — при изменении любого и
 | `SERVICE_HEALTH_FAILURES` | `3` | Сколько неудач подряд до перевода external в `offline` |
 | `SERVICE_HEARTBEAT_TTL` | `60` | Сколько секунд без heartbeat до offline для push |
 | `SERVICE_CONTROL_GRACE` | `120` | Окно тишины после ручного start/restart push-сервиса (не считать offline по TTL heartbeat), с |
+| `PID_LAUNCH_LOG_MODE` | `push_errors` | Логи Python-сервиса, запущенного через `control_type=pid`: `push_errors` — только ERROR/CRITICAL в `err.log` + снимок контекста при инциденте; `all_jsonl` — все stdout/stderr JSONL через `sitecustomize` в `out.log`/`err.log` |
+| `PID_STDIO_LOG_MAX_BYTES` | `5242880` | Максимальный размер raw-лога `logs/<service>.stdio.out.log`/`.stdio.err.log` до ротации (байт; `0` — без ротации) |
+| `PID_STDIO_LOG_BACKUP_COUNT` | `2` | Число архивных копий raw-лога PID-запуска (`.1…N`; `0` — только текущий файл) |
 | `AUTO_INCIDENT_ENABLED` | `1` | Создавать pending-инцидент автоматически (падение/offline/heartbeat/лог) |
 | `AUTO_INCIDENT_COOLDOWN` | `300` | Антидубль авто-инцидентов по одному сервису, с |
 | `LOG_INCIDENT_ENABLED` | `1` | Авто-инцидент по ERROR/CRITICAL в `logs/<service>.err.log` |

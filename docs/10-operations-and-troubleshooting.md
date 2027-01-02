@@ -95,7 +95,9 @@ Alembic:
 - **push-сервисы** (`source/mode: "push"`): виртуальная строка со статусом из
   heartbeat и статистикой из `heartbeat_payload` (CPU, память из `memory_mb`,
   PID, потоки, время последнего heartbeat). При отсутствии heartbeat дольше
-  `SERVICE_HEARTBEAT_TTL` — `offline` + авто-инцидент.
+  `SERVICE_HEARTBEAT_TTL` — `offline` + авто-инцидент (кроме `status=stopped` и
+  окна тишины `SERVICE_CONTROL_GRACE`). Если задано управление
+  (`windows_service`/`systemd`/`pm2`/`pid`), доступны кнопки ▶/■/↻.
 - `ai_worker` перезапускается автоматически после переиндексации RAG;
   `restart_ai_worker()`: managed → pm2 → запуск заново.
 

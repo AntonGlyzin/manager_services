@@ -9,7 +9,12 @@ import sys
 from pathlib import Path
 
 from app_paths import APP_DIR, resolve_app_path
-from manager_client import ManagerClient, process_memory_mb
+from manager_client import (
+    ManagerClient,
+    process_executable,
+    process_memory_mb,
+    process_start_time,
+)
 from settings.schema import DEFAULTS
 from settings.store import SettingsStore
 
@@ -40,6 +45,8 @@ def test_manager_client_heartbeat_and_logs_with_fake_transport():
     assert payload["python_version"]
     assert isinstance(payload["uptime_seconds"], (int, float))
     assert payload["uptime_seconds"] >= 0
+    assert isinstance(payload.get("process_start_time"), (int, float))
+    assert payload.get("executable")
     assert headers["X-API-Token"] == "secret-token"
 
     assert client.send_log("error", "boom", stream="stderr") is True
@@ -81,6 +88,46 @@ def test_manager_client_from_env_and_stderr_redirect(monkeypatch):
     log_calls = [c for c in calls if c[0].endswith("/logs")]
     assert log_calls and log_calls[-1][1]["level"] == "ERROR"
     assert "something failed" in log_calls[-1][1]["msg"]
+
+
+def test_manager_client_skips_stderr_redirect_when_supervised(monkeypatch):
+    original_stderr = sys.stderr
+    client = ManagerClient("svc_sup", transport=lambda u, p, h: (True, "ok"))
+    monkeypatch.setenv("MANAGER_CLIENT_STDIO_SUPERVISED", "1")
+    try:
+        client.redirect_stderr(tee=False)
+        assert sys.stderr is original_stderr
+    finally:
+        client.stop(restore_stderr=True)
+
+
+def test_manager_client_errors_only_sends_snapshot_context(monkeypatch):
+    calls: list[tuple[str, dict, dict]] = []
+    responses: list[tuple[bool, str]] = []
+
+    def transport(url, payload, headers):
+        calls.append((url, payload, headers))
+        if responses:
+            return responses.pop(0)
+        return True, "ok"
+
+    client = ManagerClient("svc_err", transport=transport)
+    # INFO/WARNING → только в кольцевой буфер, без HTTP (порог ERROR)
+    assert client.send_log("INFO", "startup ok", stream="stderr") is True
+    assert client.send_log("WARNING", "slow query", stream="stderr") is True
+    assert calls == []
+    # ERROR → HTTP-запрос и запрос снимка в ответе
+    responses.append((True, json.dumps({"ok": True, "diagnostics": {"id": "d1", "lines": 10}})))
+    assert client.send_log("ERROR", "boom", stream="stderr") is True
+    log_url, log_payload, _ = calls[0]
+    assert log_url.endswith("/api/services/svc_err/logs")
+    assert log_payload["level"] == "ERROR" and log_payload["msg"] == "boom"
+    # клиент сразу отправил снимок последних логов (включая INFO/WARNING)
+    diag_url, diag_payload, _ = calls[1]
+    assert diag_url.endswith("/api/services/svc_err/diagnostics")
+    assert diag_payload["request_id"] == "d1"
+    msgs = [e["msg"] for e in diag_payload["logs"]]
+    assert "startup ok" in msgs and "slow query" in msgs and "boom" in msgs
 
 
 def test_manager_client_forwards_existing_logging_handlers():

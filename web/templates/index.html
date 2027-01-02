@@ -175,6 +175,7 @@
         <option value="windows_service">windows_service — служба Windows (sc.exe)</option>
         <option value="systemd">systemd — unit systemd (systemctl)</option>
         <option value="pm2">pm2 — процесс pm2</option>
+        <option value="pid">pid — adopt локального процесса по PID из heartbeat</option>
       </select>
       <div id="svc-control-target-wrap" style="margin-top:8px">
         <label for="svc-control-target">Имя службы / systemd unit / процесса pm2</label>
@@ -183,8 +184,11 @@
       <div class="muted small" style="margin-top:4px">
         Команды выполняются на машине менеджера: sc.exe start/stop/query,
         systemctl start/stop/restart или pm2 start/stop/restart. Нужны права на
-        управление службой. После ручного запуска/рестарта heartbeat-монитор
-        делает паузу (SERVICE_CONTROL_GRACE), чтобы сервис успел подняться.
+        управление службой. Для pid менеджер берёт PID из heartbeat и перед
+        остановкой сверяет hostname, время старта и исполняемый файл (нужен
+        обновлённый manager-client); путь/команда ниже нужны для start/restart,
+        без них доступен только stop. После ручного запуска/рестарта
+        heartbeat-монитор делает паузу (SERVICE_CONTROL_GRACE).
       </div>
     </div>
     <label class="checkbox-row" style="margin-top:10px" id="svc-field-autostart">
@@ -496,8 +500,12 @@ function updateModeFields() {
   updateControlFields();
 }
 function updateControlFields() {
+  const mode = document.getElementById('svc-mode').value;
   const ctype = document.getElementById('svc-control-type').value;
-  document.getElementById('svc-control-target-wrap').style.display = ctype === 'none' ? 'none' : '';
+  const pushPid = mode === 'push' && ctype === 'pid';
+  document.getElementById('svc-field-path').style.display = (mode === 'managed' || pushPid) ? '' : 'none';
+  document.getElementById('svc-field-cmd').style.display = (mode === 'managed' || pushPid) ? '' : 'none';
+  document.getElementById('svc-control-target-wrap').style.display = (ctype === 'none' || ctype === 'pid') ? 'none' : '';
 }
 document.getElementById('svc-logging').addEventListener('change', updateLoggingHelp);
 document.getElementById('svc-mode').addEventListener('change', updateModeFields);
@@ -522,7 +530,11 @@ async function saveService() {
   } else {
     body.health_url = '';
     body.control_type = document.getElementById('svc-control-type').value;
-    body.control_target = body.control_type === 'none' ? '' : document.getElementById('svc-control-target').value.trim();
+    body.control_target = (body.control_type === 'none' || body.control_type === 'pid') ? '' : document.getElementById('svc-control-target').value.trim();
+    if (body.control_type === 'pid') {
+      body.source_path = document.getElementById('svc-path').value.trim();
+      body.start_command = document.getElementById('svc-cmd').value.trim();
+    }
   }
   if (!body.name) { alert('Введите имя сервиса'); return; }
   const resp = await fetch(id ? '/api/services/' + id : '/api/services', {
@@ -582,7 +594,9 @@ function renderServices(services) {
       ? (s.source_path || '—')
       : (mode === 'external' ? (s.health_url || '—') : (s.last_heartbeat_at ? 'heartbeat: ' + s.last_heartbeat_at : '—'));
     let addrExtra = '';
-    if (controlType) {
+    if (controlType === 'pid') {
+      addrExtra = '<div class="muted small">control: pid (adopt)</div>';
+    } else if (controlType) {
       addrExtra = '<div class="muted small">control: ' + esc(controlType + ' → ' + (s.control_target || '')) + '</div>';
     }
     const procBtns = (controllable

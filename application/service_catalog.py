@@ -77,12 +77,14 @@ class ServiceCatalog:
         """Проверить способ управления сервисом по имени службы/процесса."""
         ctype = normalize_control_type(control_type)
         if ctype not in CONTROL_TYPES:
-            raise ValidationError("тип управления: none | windows_service | systemd | pm2")
+            raise ValidationError(
+                "тип управления: none | windows_service | systemd | pm2 | pid"
+            )
         target = (control_target or "").strip()
         if mode != "push":
             if ctype != "none":
                 raise ValidationError(
-                    "управление по имени службы доступно только для push-сервиса"
+                    "управление сервисом доступно только для push-сервиса"
                 )
             if target:
                 raise ValidationError(
@@ -93,6 +95,13 @@ class ServiceCatalog:
             if target:
                 raise ValidationError("control_target указан без control_type")
             return "none", ""
+        if ctype == "pid":
+            if target:
+                raise ValidationError(
+                    "для control_type=pid control_target не используется "
+                    "(PID берётся из heartbeat)"
+                )
+            return "pid", ""
         try:
             clean_target = validate_control_target(target)
         except ValueError as exc:
@@ -140,12 +149,15 @@ class ServiceCatalog:
         )
         if await self.repo.name_taken(clean_name):
             raise ConflictError(f"сервис '{clean_name}' уже существует")
-        if clean_mode == "managed":
+        if clean_mode == "managed" or (
+            clean_mode == "push" and clean_control_type == "pid"
+        ):
+            # для push+pid путь/команда нужны только для start/restart (adopt)
             clean_source = source_path.strip()
             clean_command = start_command.strip()
-            clean_autostart = bool(autostart)
+            clean_autostart = bool(autostart) if clean_mode == "managed" else False
         else:
-            # путь к исходникам/команда/автозапуск относятся только к managed
+            # путь к исходникам/команда/автозапуск относятся к managed или push+pid
             clean_source = ""
             clean_command = ""
             clean_autostart = False
@@ -198,6 +210,7 @@ class ServiceCatalog:
         control_type: Optional[str] = None,
         control_target: Optional[str] = None,
     ) -> Service:
+        """Частичное обновление сервиса (включая режим и способ управления)."""
         svc = await self.get(service_id)
         self._validate_fields(name, logging_type)
         old_name = svc.name
@@ -214,7 +227,7 @@ class ServiceCatalog:
                 )
             else:
                 new_control_type = normalize_control_type(control_type)
-            if new_control_type == "none":
+            if new_control_type in ("none", "pid"):
                 new_control_target = ""
             elif control_target is None:
                 new_control_target = (
@@ -228,7 +241,7 @@ class ServiceCatalog:
         else:
             if control_type is not None and normalize_control_type(control_type) != "none":
                 raise ValidationError(
-                    "управление по имени службы доступно только для push-сервиса"
+                    "управление сервисом доступно только для push-сервиса"
                 )
             if (control_target or "").strip():
                 raise ValidationError(
@@ -262,8 +275,17 @@ class ServiceCatalog:
                 svc.start_command = start_command.strip()
             if autostart is not None:
                 svc.autostart = bool(autostart)
+        elif new_mode == "push" and new_control_type == "pid":
+            # push+pid: команда запуска нужна только для start/restart (adopt)
+            if source_path is not None:
+                svc.source_path = source_path.strip()
+            if start_command is not None:
+                svc.start_command = start_command.strip()
+            if logging_type is not None:
+                svc.logging_type = logging_type
+            svc.autostart = False
         else:
-            # у external/push не храним путь к исходникам, команду и автозапуск
+            # у external/push без pid не храним путь, команду и автозапуск
             svc.source_path = ""
             svc.start_command = ""
             svc.autostart = False

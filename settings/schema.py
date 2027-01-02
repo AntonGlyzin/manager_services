@@ -515,6 +515,59 @@ _SPECS: Tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="PID_LAUNCH_LOG_MODE",
+        type="select",
+        default="push_errors",
+        group="monitoring",
+        label="Логи локального PID-adopt запуска (push)",
+        options=(
+            (
+                "push_errors",
+                "Только ошибки через push (err.log + снимок контекста при инциденте)",
+            ),
+            (
+                "all_jsonl",
+                "Все stdout/stderr JSONL через sitecustomize (out.log/err.log)",
+            ),
+        ),
+        help=(
+            "Для Python-сервисов, запущенных менеджером через control_type=pid. "
+            "push_errors (по умолчанию): manager-client перехватывает stderr, "
+            "в logs/<name>.err.log уходят только ERROR/CRITICAL (по ним создаются "
+            "инциденты), INFO/WARNING остаются в кольцевом буфере клиента и "
+            "приходят снимком при инциденте; сырые потоки — в logs/<name>.stdio.*. "
+            "all_jsonl: sitecustomize пишет все stdout/stderr JSONL в out/err.log "
+            "(больше диска и CPU при большом объёме логов)."
+        ),
+    ),
+    SettingSpec(
+        key="PID_STDIO_LOG_MAX_BYTES",
+        type="int",
+        default="5242880",
+        group="monitoring",
+        label="Размер raw stdio-лога PID-запуска, байт (0 — без ротации)",
+        help=(
+            "Ограничение размера logs/<service>.stdio.out.log и .stdio.err.log "
+            "для Python-сервисов, запущенных через control_type=pid в режиме "
+            "push_errors: файл ротируется силами sitecustomize (без участия "
+            "менеджера), старые копии — .1, .2, ..."
+        ),
+        allow_zero=True,
+    ),
+    SettingSpec(
+        key="PID_STDIO_LOG_BACKUP_COUNT",
+        type="int",
+        default="2",
+        group="monitoring",
+        label="Число архивных копий raw stdio-лога PID-запуска",
+        help=(
+            "Сколько ротированных копий (.1…N) хранить для "
+            "logs/<service>.stdio.out.log/.stdio.err.log; 0 — хранить только "
+            "текущий файл (перезаписывается при достижении лимита)."
+        ),
+        allow_zero=True,
+    ),
+    SettingSpec(
         key="PUSH_LOG_MIN_LEVEL",
         type="select",
         default="ERROR",

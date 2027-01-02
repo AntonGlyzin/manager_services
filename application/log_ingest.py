@@ -22,6 +22,33 @@ _LEVEL_RANK = {
     "CRITICAL": 50,
 }
 _lock = threading.Lock()
+_nul_checked: set[str] = set()
+
+
+def _repair_nul_log(path: Path) -> None:
+    """Убрать NUL-байты из начала файла после гонки truncate/записи.
+
+    На Windows при одновременном truncate и записи из другого процесса в
+    начале файла могут остаться нулевые байты (файл становится «дырявым»).
+    Такие строки ломают JSONL-парсеры; чиним один раз на путь за процесс.
+    """
+    key = str(path)
+    if key in _nul_checked:
+        return
+    _nul_checked.add(key)
+    try:
+        if not path.exists():
+            return
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+        if b"\x00" not in head:
+            return
+        data = path.read_bytes().replace(b"\x00", b"")
+        tmp = path.with_suffix(path.suffix + ".repair.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except OSError:
+        pass
 
 
 def _normalize_level(raw: Any) -> str:
@@ -89,6 +116,7 @@ class LogIngestService:
             path.parent.mkdir(parents=True, exist_ok=True)
             line = json.dumps(record, ensure_ascii=False, default=str)
             with _lock:
+                _repair_nul_log(path)
                 with path.open("a", encoding="utf-8") as fh:
                     fh.write(line + "\n")
         except OSError as exc:
